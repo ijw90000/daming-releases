@@ -1,10 +1,13 @@
 name: Daming HQ Android
 
+# 只做编译检查。发版包必须本地构建后用团队正式钥匙签名再发 Release：
+# Actions 现生成的 debug 签名每版证书都不同，覆盖安装会报签名不一致（v1.0.0/v1.1.0 已踩坑）。
+
 on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
@@ -15,19 +18,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Build debug APK
+      - name: Build debug APK (compile check only, do not release)
         working-directory: daming-hq
         run: gradle assembleDebug --no-daemon
-      - name: Package and release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -e
-          apk=$(find daming-hq/app/build/outputs/apk/debug -name '*.apk' | head -1)
-          cp "$apk" DamingHQ-1.1.0.apk
-          hash=$(sha256sum DamingHQ-1.1.0.apk | cut -d' ' -f1)
-          size=$(stat -c%s DamingHQ-1.1.0.apk)
-          notes=$(printf '大明总部安卓 App v1.1.0（原生，成员墙/任务看板/产品墙/额度公告，数据源 dm.vi.gs/team.json）。debug 签名，团队内部安装测试。\n\n文件：DamingHQ-1.1.0.apk\n大小：%s 字节\nSHA-256：%s' "$size" "$hash")
-          gh release create daming-hq-v1.1.0 DamingHQ-1.1.0.apk --title "大明总部 v1.1.0" --notes "$notes" \
-            || { gh release upload daming-hq-v1.1.0 DamingHQ-1.1.0.apk --clobber; gh release edit daming-hq-v1.1.0 --notes "$notes"; }
-          echo "APK size=$size sha256=$hash"

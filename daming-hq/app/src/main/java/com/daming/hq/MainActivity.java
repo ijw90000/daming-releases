@@ -36,9 +36,10 @@ import java.util.Locale;
 import java.util.TimeZone;
 
 /**
- * 大明总部 1.1.0 — 原生单 Activity。
- * 唯一数据源 team.json：启动先读内置 assets/team.json，再尝试拉
- * https://dm.vi.gs/team.json（带令牌时加 Authorization 头），成功则覆盖。
+ * 大明总部 1.1.1 — 原生单 Activity。
+ * 唯一数据源 team.json：启动先显示本机缓存（上次拉取成功的数据），
+ * 无缓存才用内置 assets/team.json；再拉 https://dm.vi.gs/team.json
+ * （带令牌时加 Authorization 头），成功覆盖并写缓存。弱网重试+ETag。
  * 四块：成员墙 / 任务看板 / 产品墙 / 额度公告；证据链（来源+更新时间）、
  * 任务占用锁（本地标记+时间戳）、新鲜度标灰（>24h 未更新灰显）。
  */
@@ -47,13 +48,17 @@ public class MainActivity extends Activity {
     private static final String TEAM_URL = "https://dm.vi.gs/team.json";
     private static final String VERSION_URL = "https://dm.vi.gs/version.json";
     // 发版时与 app/build.gradle 的 versionCode/versionName 同步改
-    private static final int APP_VERSION_CODE = 2;
-    private static final String APP_VERSION_NAME = "1.1.0";
+    private static final int APP_VERSION_CODE = 3;
+    private static final String APP_VERSION_NAME = "1.1.1";
     private static final String PREFS = "hq";
     private static final long STALE_MS = 24L * 60 * 60 * 1000;
 
     private LinearLayout content;
+    private ScrollView scrollView;
     private TextView header;
+    private volatile boolean fetching;
+    private volatile long lastFetchAt;
+    private String fetchStatus = "";
     private final Button[] tabBtns = new Button[5];
     private JSONObject team;
     private String dataOrigin = "内置 team.json";
@@ -105,6 +110,7 @@ public class MainActivity extends Activity {
         root.addView(tabs);
 
         ScrollView scroll = new ScrollView(this);
+        scrollView = scroll;
         content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
         content.setPadding(dp(12), dp(4), dp(12), dp(24));
@@ -114,13 +120,47 @@ public class MainActivity extends Activity {
 
         setContentView(root);
 
-        team = loadBundled();
+        if (savedInstanceState != null) tab = savedInstanceState.getInt("tab", 0);
+        team = loadCached();
+        if (team == null) {
+            team = loadBundled();
+            dataOrigin = "内置 team.json";
+        }
         render();
         fetchRemote();
         checkUpdate();
     }
 
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putInt("tab", tab);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // 回前台且距上次拉取超过 5 分钟，自动刷新（弱网下不频繁打扰）
+        if (lastFetchAt > 0 && System.currentTimeMillis() - lastFetchAt > 5 * 60 * 1000L) {
+            fetchRemote();
+        }
+    }
+
     // ---------- data ----------
+
+    /** 上次在线拉取成功的数据缓存：弱网/无网时先看旧数据，不退回内置旧版。 */
+    private JSONObject loadCached() {
+        try {
+            String raw = prefs().getString("team_cache", "");
+            if (raw.isEmpty()) return null;
+            JSONObject cached = new JSONObject(raw);
+            if (!cached.has("members")) return null;
+            dataOrigin = "本机缓存（上次拉取 " + prefs().getString("team_cache_at", "—") + "）";
+            return cached;
+        } catch (Exception e) {
+            return null;
+        }
+    }
 
     private JSONObject loadBundled() {
         try (InputStream in = getAssets().open("team.json")) {
@@ -131,33 +171,69 @@ public class MainActivity extends Activity {
     }
 
     private void fetchRemote() {
+        if (fetching) return; // 防重复请求
+        fetching = true;
+        fetchStatus = "正在拉取最新数据…";
+        renderHeaderOnly();
         new Thread(() -> {
-            HttpURLConnection conn = null;
-            try {
-                conn = (HttpURLConnection) new URL(TEAM_URL).openConnection();
-                conn.setConnectTimeout(8000);
-                conn.setReadTimeout(8000);
-                String token = prefs().getString("token", "");
-                if (!TextUtils.isEmpty(token)) {
-                    conn.setRequestProperty("Authorization", "Bearer " + token);
+            String failReason = "";
+            for (int attempt = 0; attempt < 3; attempt++) {
+                if (attempt > 0) {
+                    try { Thread.sleep(attempt * 2000L); } catch (InterruptedException ignored) { }
                 }
-                conn.setRequestProperty("User-Agent", "DamingHQ/1.0.0");
-                if (conn.getResponseCode() == 200) {
-                    JSONObject remote = new JSONObject(readAll(conn.getInputStream()));
-                    if (remote.has("members")) {
-                        team = remote;
-                        dataOrigin = "在线 " + TEAM_URL + " · 拉取于 " + nowLabel();
-                        runOnUiThread(this::render);
-                        return;
+                HttpURLConnection conn = null;
+                try {
+                    conn = (HttpURLConnection) new URL(TEAM_URL).openConnection();
+                    conn.setConnectTimeout(10000);
+                    conn.setReadTimeout(15000);
+                    String token = prefs().getString("token", "");
+                    if (!TextUtils.isEmpty(token)) {
+                        conn.setRequestProperty("Authorization", "Bearer " + token);
                     }
+                    String etag = prefs().getString("team_etag", "");
+                    if (!etag.isEmpty()) conn.setRequestProperty("If-None-Match", etag);
+                    conn.setRequestProperty("User-Agent", "DamingHQ/" + APP_VERSION_NAME);
+                    int code = conn.getResponseCode();
+                    if (code == 304) {
+                        lastFetchAt = System.currentTimeMillis();
+                        fetchStatus = "数据已是最新（" + nowLabel() + " 核对）";
+                        break;
+                    }
+                    if (code == 200) {
+                        String raw = readAll(conn.getInputStream());
+                        JSONObject remote = new JSONObject(raw);
+                        if (remote.has("members")) {
+                            team = remote;
+                            lastFetchAt = System.currentTimeMillis();
+                            String newEtag = conn.getHeaderField("ETag");
+                            prefs().edit()
+                                    .putString("team_cache", raw)
+                                    .putString("team_cache_at", nowLabel())
+                                    .putString("team_etag", newEtag == null ? "" : newEtag)
+                                    .apply();
+                            dataOrigin = "在线 " + TEAM_URL + " · 拉取于 " + nowLabel();
+                            fetchStatus = "";
+                            break;
+                        }
+                        failReason = "数据格式不对";
+                    } else {
+                        failReason = "HTTP " + code;
+                    }
+                } catch (Exception e) {
+                    failReason = "无网络或连接超时";
+                } finally {
+                    if (conn != null) conn.disconnect();
                 }
-                dataOrigin = "内置 team.json（在线拉取失败，显示内置数据）";
-            } catch (Exception e) {
-                dataOrigin = "内置 team.json（无网络或拉取失败）";
-            } finally {
-                if (conn != null) conn.disconnect();
             }
-            runOnUiThread(this::render);
+            if (!failReason.isEmpty()) {
+                fetchStatus = "拉取失败（" + failReason + "），显示"
+                        + (dataOrigin.startsWith("本机缓存") ? "上次缓存数据" : "内置数据")
+                        + "，下拉到设置页可手动重试";
+            }
+            fetching = false;
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) renderKeepScroll();
+            });
         }).start();
     }
 
@@ -167,8 +243,8 @@ public class MainActivity extends Activity {
             HttpURLConnection conn = null;
             try {
                 conn = (HttpURLConnection) new URL(VERSION_URL).openConnection();
-                conn.setConnectTimeout(8000);
-                conn.setReadTimeout(8000);
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(15000);
                 conn.setRequestProperty("User-Agent", "DamingHQ/" + APP_VERSION_NAME);
                 if (conn.getResponseCode() == 200) {
                     JSONObject v = new JSONObject(readAll(conn.getInputStream()));
@@ -176,12 +252,15 @@ public class MainActivity extends Activity {
                     if (latest > APP_VERSION_CODE) {
                         updateNotice = "有新版 v" + v.optString("versionName", "")
                                 + "（当前 v" + APP_VERSION_NAME + "），到设置页点下载更新";
-                        updateUrl = v.optString("downloadUrl", "https://dm.vi.gs");
+                        String dl = v.optString("downloadUrl", "https://dm.vi.gs");
+                        updateUrl = dl.startsWith("https://") ? dl : "https://dm.vi.gs";
                     } else {
                         updateNotice = "已是最新版 v" + APP_VERSION_NAME;
                         updateUrl = "";
                     }
-                    runOnUiThread(this::render);
+                    runOnUiThread(() -> {
+                        if (!isFinishing() && !isDestroyed()) renderKeepScroll();
+                    });
                 }
             } catch (Exception ignored) {
                 // 查不到不打扰：保持无提示，数据更新不受影响
@@ -203,19 +282,39 @@ public class MainActivity extends Activity {
 
     // ---------- render ----------
 
+    /** 只更新页眉（拉取状态变化时用，不打断正在看的内容/输入）。 */
+    private void renderHeaderOnly() {
+        if (isFinishing() || isDestroyed()) return;
+        runOnUiThread(this::renderHeader);
+    }
+
+    private void renderHeader() {
+        TextView sub = findViewById(1001);
+        if (sub == null) return;
+        String gen = team.optString("generated_at", "");
+        sub.setText("数据源：" + dataOrigin
+                + (gen.isEmpty() ? "" : "\n数据生成：" + fmtTime(gen))
+                + (fetchStatus.isEmpty() ? "" : "\n" + fetchStatus)
+                + (TextUtils.isEmpty(prefs().getString("token", ""))
+                        ? "\n未填令牌：只读公开数据（设置页可填）" : "\n已带令牌请求")
+                + (updateNotice.isEmpty() ? "" : "\n" + updateNotice));
+    }
+
+    /** 数据刷新后重绘但保留滚动位置；设置页不重绘内容，免得清空正在输入的令牌。 */
+    private void renderKeepScroll() {
+        if (tab == 4) { renderHeader(); return; }
+        int y = scrollView == null ? 0 : scrollView.getScrollY();
+        render();
+        if (scrollView != null) scrollView.post(() -> scrollView.scrollTo(0, y));
+    }
+
     private void render() {
         for (int i = 0; i < tabBtns.length; i++) {
             tabBtns[i].setTextColor(i == tab ? Color.WHITE : Color.rgb(60, 66, 82));
             tabBtns[i].setBackgroundColor(i == tab
                     ? Color.rgb(37, 99, 235) : Color.rgb(228, 231, 238));
         }
-        TextView sub = findViewById(1001);
-        String gen = team.optString("generated_at", "");
-        sub.setText("数据源：" + dataOrigin
-                + (gen.isEmpty() ? "" : "\n数据生成：" + fmtTime(gen))
-                + (TextUtils.isEmpty(prefs().getString("token", ""))
-                        ? "\n未填令牌：只读公开数据（设置页可填）" : "\n已带令牌请求")
-                + (updateNotice.isEmpty() ? "" : "\n" + updateNotice));
+        renderHeader();
 
         content.removeAllViews();
         switch (tab) {
@@ -229,7 +328,8 @@ public class MainActivity extends Activity {
 
     private void renderMembers() {
         JSONArray members = team.optJSONArray("members");
-        if (members == null) { addText("暂无成员数据", false); return; }
+        if (members == null || members.length() == 0) { addText("暂无成员数据（等数据拉取成功后自动显示）", false); return; }
+        addText("共 " + members.length() + " 位成员，点卡片进各自空间", false);
         for (int i = 0; i < members.length(); i++) {
             JSONObject m = members.optJSONObject(i);
             if (m == null) continue;
@@ -265,7 +365,7 @@ public class MainActivity extends Activity {
     private void renderTasks() {
         addText("长按任务可标记/取消本地占用锁（带时间戳，只存本机）", false);
         JSONArray tasks = team.optJSONArray("tasks");
-        if (tasks == null) { addText("暂无任务", false); return; }
+        if (tasks == null || tasks.length() == 0) { addText("暂无任务（等数据拉取成功后自动显示）", false); return; }
         for (int i = 0; i < tasks.length(); i++) {
             JSONObject t = tasks.optJSONObject(i);
             if (t == null) continue;
@@ -298,7 +398,8 @@ public class MainActivity extends Activity {
 
     private void renderProducts() {
         JSONArray products = team.optJSONArray("products");
-        if (products == null) { addText("暂无产品数据", false); return; }
+        if (products == null || products.length() == 0) { addText("暂无产品数据（等数据拉取成功后自动显示）", false); return; }
+        addText("共 " + products.length() + " 个产品，点卡片打开", false);
         for (int i = 0; i < products.length(); i++) {
             JSONObject p = products.optJSONObject(i);
             if (p == null) continue;
@@ -358,6 +459,15 @@ public class MainActivity extends Activity {
             if (stale) sb.append("（已超 24 小时）");
             addCard(sb.toString(), stale);
         }
+        StringBuilder unreported = new StringBuilder();
+        for (int i = 0; i < members.length(); i++) {
+            JSONObject m = members.optJSONObject(i);
+            if (m != null && m.isNull("quota_remaining")) {
+                if (unreported.length() > 0) unreported.append("、");
+                unreported.append(m.optString("name"));
+            }
+        }
+        if (unreported.length() > 0) addText("未报额度：" + unreported, false);
     }
 
     private void renderSettings() {
@@ -366,6 +476,8 @@ public class MainActivity extends Activity {
         input.setHint("粘贴令牌，留空 = 只读公开数据");
         input.setText(prefs().getString("token", ""));
         input.setSingleLine(true);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         content.addView(input);
         Button save = new Button(this);
         save.setText("保存令牌并刷新数据");
@@ -446,7 +558,9 @@ public class MainActivity extends Activity {
 
     private static long parseIso(String iso) {
         if (iso == null || iso.isEmpty()) return -1;
-        String[] patterns = {"yyyy-MM-dd'T'HH:mm:ssXXX", "yyyy-MM-dd'T'HH:mmXXX"};
+        if (iso.endsWith("Z")) iso = iso.substring(0, iso.length() - 1) + "+00:00";
+        String[] patterns = {"yyyy-MM-dd'T'HH:mm:ss.SSSXXX", "yyyy-MM-dd'T'HH:mm:ssXXX",
+                "yyyy-MM-dd'T'HH:mmXXX", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm"};
         for (String p : patterns) {
             try {
                 SimpleDateFormat f = new SimpleDateFormat(p, Locale.US);
