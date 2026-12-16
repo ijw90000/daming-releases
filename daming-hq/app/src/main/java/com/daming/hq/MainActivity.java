@@ -36,7 +36,7 @@ import java.util.Locale;
 import java.util.TimeZone;
 
 /**
- * 大明总部 1.0.0 — 原生单 Activity。
+ * 大明总部 1.1.0 — 原生单 Activity。
  * 唯一数据源 team.json：启动先读内置 assets/team.json，再尝试拉
  * https://dm.vi.gs/team.json（带令牌时加 Authorization 头），成功则覆盖。
  * 四块：成员墙 / 任务看板 / 产品墙 / 额度公告；证据链（来源+更新时间）、
@@ -45,6 +45,10 @@ import java.util.TimeZone;
 public class MainActivity extends Activity {
 
     private static final String TEAM_URL = "https://dm.vi.gs/team.json";
+    private static final String VERSION_URL = "https://dm.vi.gs/version.json";
+    // 发版时与 app/build.gradle 的 versionCode/versionName 同步改
+    private static final int APP_VERSION_CODE = 2;
+    private static final String APP_VERSION_NAME = "1.1.0";
     private static final String PREFS = "hq";
     private static final long STALE_MS = 24L * 60 * 60 * 1000;
 
@@ -53,6 +57,8 @@ public class MainActivity extends Activity {
     private final Button[] tabBtns = new Button[5];
     private JSONObject team;
     private String dataOrigin = "内置 team.json";
+    private String updateNotice = "";
+    private String updateUrl = "";
     private int tab = 0;
 
     @Override
@@ -111,6 +117,7 @@ public class MainActivity extends Activity {
         team = loadBundled();
         render();
         fetchRemote();
+        checkUpdate();
     }
 
     // ---------- data ----------
@@ -154,6 +161,36 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    /** 在线检查 App 新版：拉 dm.vi.gs/version.json，比 versionCode，大则页眉提示+设置页下载。 */
+    private void checkUpdate() {
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL(VERSION_URL).openConnection();
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(8000);
+                conn.setRequestProperty("User-Agent", "DamingHQ/" + APP_VERSION_NAME);
+                if (conn.getResponseCode() == 200) {
+                    JSONObject v = new JSONObject(readAll(conn.getInputStream()));
+                    int latest = v.optInt("versionCode", APP_VERSION_CODE);
+                    if (latest > APP_VERSION_CODE) {
+                        updateNotice = "有新版 v" + v.optString("versionName", "")
+                                + "（当前 v" + APP_VERSION_NAME + "），到设置页点下载更新";
+                        updateUrl = v.optString("downloadUrl", "https://dm.vi.gs");
+                    } else {
+                        updateNotice = "已是最新版 v" + APP_VERSION_NAME;
+                        updateUrl = "";
+                    }
+                    runOnUiThread(this::render);
+                }
+            } catch (Exception ignored) {
+                // 查不到不打扰：保持无提示，数据更新不受影响
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }).start();
+    }
+
     private static String readAll(InputStream in) throws Exception {
         StringBuilder sb = new StringBuilder();
         try (BufferedReader r = new BufferedReader(
@@ -177,7 +214,8 @@ public class MainActivity extends Activity {
         sub.setText("数据源：" + dataOrigin
                 + (gen.isEmpty() ? "" : "\n数据生成：" + fmtTime(gen))
                 + (TextUtils.isEmpty(prefs().getString("token", ""))
-                        ? "\n未填令牌：只读公开数据（设置页可填）" : "\n已带令牌请求"));
+                        ? "\n未填令牌：只读公开数据（设置页可填）" : "\n已带令牌请求")
+                + (updateNotice.isEmpty() ? "" : "\n" + updateNotice));
 
         content.removeAllViews();
         switch (tab) {
@@ -200,7 +238,7 @@ public class MainActivity extends Activity {
             sb.append(m.optString("name"));
             if (!m.optString("role").isEmpty()) sb.append("　").append(m.optString("role"));
             if (!m.optString("email").isEmpty()) sb.append("\n邮箱 ").append(m.optString("email"));
-            if (!m.optString("space").isEmpty()) sb.append("\n空间 ").append(m.optString("space"));
+            if (!m.optString("space").isEmpty()) sb.append("\n点头像/卡片进空间 ").append(m.optString("space")); else sb.append("\n空间链接未登记");
             if (!m.isNull("quota_remaining")) {
                 sb.append("\n额度剩 ").append(m.optInt("quota_remaining")).append("%");
                 sb.append(" · 重置 ").append(fmtTime(m.optString("reset_at")));
@@ -212,7 +250,15 @@ public class MainActivity extends Activity {
                 sb.append(" · 更新 ").append(fmtTime(m.optString("updated_at")));
                 if (stale) sb.append("（已超 24 小时）");
             }
-            addCard(sb.toString(), stale);
+            TextView card = addCard(sb.toString(), stale);
+            String space = m.optString("space", "");
+            if (!space.isEmpty()) {
+                card.setOnClickListener(v -> {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(space)));
+                    } catch (Exception ignored) { }
+                });
+            }
         }
     }
 
@@ -336,7 +382,22 @@ public class MainActivity extends Activity {
         refresh.setAllCaps(false);
         refresh.setOnClickListener(v -> fetchRemote());
         content.addView(refresh);
-        addText("\n大明总部 v1.0.0（versionCode 1）\n数据源：" + TEAM_URL
+        Button check = new Button(this);
+        check.setText(updateUrl.isEmpty() ? "检查更新" : "下载新版更新");
+        check.setAllCaps(false);
+        check.setOnClickListener(v -> {
+            if (!updateUrl.isEmpty()) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(updateUrl)));
+                } catch (Exception ignored) { }
+            } else {
+                Toast.makeText(this, "正在检查更新…", Toast.LENGTH_SHORT).show();
+                checkUpdate();
+            }
+        });
+        content.addView(check);
+        if (!updateNotice.isEmpty()) addText(updateNotice, false);
+        addText("\n大明总部 v" + APP_VERSION_NAME + "（versionCode " + APP_VERSION_CODE + "）\n数据源：" + TEAM_URL
                 + "\n结构：" + team.optString("schema", "—")
                 + "\n" + team.optString("note", ""), false);
     }
