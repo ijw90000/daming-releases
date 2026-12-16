@@ -24,10 +24,10 @@ jobs:
         run: |
           set -e
           apk=$(find daming-hq/app/build/outputs/apk/debug -name '*.apk' | head -1)
-          cp "$apk" DamingHQ-1.0.0.apk
-          hash=$(sha256sum DamingHQ-1.0.0.apk | cut -d' ' -f1)
-          size=$(stat -c%s DamingHQ-1.0.0.apk)
-          notes=$(printf '大明总部安卓 App v1.0.0（原生，成员墙/任务看板/产品墙/额度公告，数据源 dm.vi.gs/team.json）。debug 签名，团队内部安装测试。\n\n文件：DamingHQ-1.0.0.apk\n大小：%s 字节\nSHA-256：%s' "$size" "$hash")
-          gh release create daming-hq-v1.0.0 DamingHQ-1.0.0.apk --title "大明总部 v1.0.0" --notes "$notes" \
-            || { gh release upload daming-hq-v1.0.0 DamingHQ-1.0.0.apk --clobber; gh release edit daming-hq-v1.0.0 --notes "$notes"; }
+          cp "$apk" DamingHQ-1.1.0.apk
+          hash=$(sha256sum DamingHQ-1.1.0.apk | cut -d' ' -f1)
+          size=$(stat -c%s DamingHQ-1.1.0.apk)
+          notes=$(printf '大明总部安卓 App v1.1.0（原生，成员墙/任务看板/产品墙/额度公告，数据源 dm.vi.gs/team.json）。debug 签名，团队内部安装测试。\n\n文件：DamingHQ-1.1.0.apk\n大小：%s 字节\nSHA-256：%s' "$size" "$hash")
+          gh release create daming-hq-v1.1.0 DamingHQ-1.1.0.apk --title "大明总部 v1.1.0" --notes "$notes" \
+            || { gh release upload daming-hq-v1.1.0 DamingHQ-1.1.0.apk --clobber; gh release edit daming-hq-v1.1.0 --notes "$notes"; }
           echo "APK size=$size sha256=$hash"
