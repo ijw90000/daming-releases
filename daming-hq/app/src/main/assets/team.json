@@ -1,0 +1,414 @@
+{
+  "schema": "daming-team/1",
+  "generated_at": "2026-12-17T05:58:20+10:00",
+  "source": "ai-team/quota-ledger.md + products/INDEX.md（私有仓 daming-source-archive）",
+  "note": "仓内未找到昭萱 team.json 格式定义与玖棠数据层，本结构为琪琪自定，待昭萱/玖棠格式到位后迁移。",
+  "members": [
+    {
+      "name": "桐曦",
+      "role": "二姐",
+      "email": "m@vi.gs",
+      "space": "https://tongxi.vi.gs",
+      "quota_remaining": 67,
+      "quota_used": 33,
+      "reset_at": "2026-12-20T08:10:00+10:00",
+      "extra": "剩 30B（已用 0%）",
+      "updated_at": "2026-12-17T03:57:00+10:00",
+      "source": "ai-team/quota-ledger.md"
+    },
+    {
+      "name": "小梧",
+      "role": "",
+      "email": "5@vi.gs",
+      "space": "",
+      "quota_remaining": 91,
+      "quota_used": 9,
+      "reset_at": "2026-12-22T13:20:00+10:00",
+      "extra": "剩 28B（已用 0%）",
+      "updated_at": "2026-12-16T16:06:00+10:00",
+      "source": "ai-team/quota-ledger.md"
+    },
+    {
+      "name": "晴晴",
+      "role": "大姐 · 总管",
+      "email": "8@vi.gs",
+      "space": "https://qingqing.vi.gs",
+      "quota_remaining": 59,
+      "quota_used": 41,
+      "reset_at": "2026-12-18T19:31:00+10:00",
+      "extra": "剩 30B（已用 3%）",
+      "updated_at": "2026-12-15T20:53:00+10:00",
+      "source": "ai-team/quota-ledger.md"
+    },
+    {
+      "name": "琪琪",
+      "role": "",
+      "email": "7@vi.gs",
+      "space": "https://qiqi.vi.gs",
+      "quota_remaining": 97,
+      "quota_used": 3,
+      "reset_at": "2026-12-22T22:07:00+10:00",
+      "extra": "剩 25B（已用 0%）",
+      "updated_at": "2026-12-16T16:11:00+10:00",
+      "source": "ai-team/quota-ledger.md"
+    },
+    {
+      "name": "奕晗",
+      "role": "",
+      "email": "1@vi.gs",
+      "space": "",
+      "quota_remaining": 88,
+      "quota_used": 12,
+      "reset_at": "2026-12-22T09:00:00+10:00",
+      "extra": "剩 29B（已用 0%）",
+      "updated_at": "2026-12-16T20:21:00+10:00",
+      "source": "ai-team/quota-ledger.md"
+    },
+    {
+      "name": "昕儿",
+      "role": "",
+      "email": "2@vi.gs",
+      "space": "",
+      "quota_remaining": 91,
+      "quota_used": 9,
+      "reset_at": "2026-12-22T20:57:00+10:00",
+      "extra": "剩 28B（已用 0%）",
+      "updated_at": "2026-12-17T03:57:00+10:00",
+      "source": "ai-team/quota-ledger.md"
+    },
+    {
+      "name": "若杉",
+      "role": "",
+      "email": "3@vi.gs",
+      "space": "",
+      "quota_remaining": 89,
+      "quota_used": 11,
+      "reset_at": "2026-12-22T22:06:00+10:00",
+      "extra": "剩 25B（已用 0%）",
+      "updated_at": "2026-12-17T04:01:00+10:00",
+      "source": "ai-team/quota-ledger.md"
+    },
+    {
+      "name": "柳柳",
+      "role": "",
+      "email": "6@vi.gs",
+      "space": "",
+      "quota_remaining": 93,
+      "quota_used": 7,
+      "reset_at": "2026-12-23T06:48:00+10:00",
+      "extra": "剩 26B（已用 0%）",
+      "updated_at": "2026-12-17T03:56:00+10:00",
+      "source": "ai-team/quota-ledger.md"
+    },
+    {
+      "name": "玖棠",
+      "role": "",
+      "email": "9@vi.gs",
+      "space": "",
+      "quota_remaining": 90,
+      "quota_used": 10,
+      "reset_at": "2026-12-22T20:59:00+10:00",
+      "extra": "剩 24B（已用 0%）",
+      "updated_at": "2026-12-17T03:57:00+10:00",
+      "source": "ai-team/quota-ledger.md"
+    },
+    {
+      "name": "沐葵",
+      "role": "",
+      "email": "w@vi.gs",
+      "space": "",
+      "quota_remaining": 100,
+      "quota_used": 0,
+      "reset_at": "2026-12-20T12:57:00+10:00",
+      "extra": "剩 31B（已用 0%）",
+      "updated_at": "2026-12-13T13:03:00+10:00",
+      "source": "ai-team/quota-ledger.md"
+    },
+    {
+      "name": "梓宁",
+      "role": "",
+      "email": "",
+      "space": "",
+      "quota_remaining": 47,
+      "quota_used": 53,
+      "reset_at": "2026-12-22T08:05:00+10:00",
+      "extra": "剩 992M（已用 1%）",
+      "updated_at": "2026-12-17T03:57:00+10:00",
+      "source": "ai-team/quota-ledger.md"
+    },
+    {
+      "name": "昭萱",
+      "role": "",
+      "email": "",
+      "space": "",
+      "quota_remaining": 72,
+      "quota_used": 28,
+      "reset_at": "2026-12-20T17:46:00+10:00",
+      "extra": "剩 1B（已用 0%）",
+      "updated_at": "2026-12-17T03:59:00+10:00",
+      "source": "ai-team/quota-ledger.md"
+    },
+    {
+      "name": "芷兰",
+      "role": "",
+      "email": "",
+      "space": "",
+      "quota_remaining": 80,
+      "quota_used": 20,
+      "reset_at": "2026-12-20T19:11:00+10:00",
+      "extra": "剩 1B（已用 0%）",
+      "updated_at": "2026-12-14T22:16:00+10:00",
+      "source": "ai-team/quota-ledger.md"
+    },
+    {
+      "name": "若英",
+      "role": "",
+      "email": "",
+      "space": "",
+      "quota_remaining": 45,
+      "quota_used": 55,
+      "reset_at": "2026-12-19T23:44:00+10:00",
+      "extra": "剩 1B（已用 0%）",
+      "updated_at": "2026-12-16T06:18:00+10:00",
+      "source": "ai-team/quota-ledger.md"
+    },
+    {
+      "name": "若华",
+      "role": "",
+      "email": "",
+      "space": "",
+      "quota_remaining": 15,
+      "quota_used": 85,
+      "reset_at": "2026-12-21T12:38:00+10:00",
+      "extra": "剩 1B（已用 0%）",
+      "updated_at": "2026-12-16T16:07:00+10:00",
+      "source": "ai-team/quota-ledger.md"
+    },
+    {
+      "name": "灵儿",
+      "role": "",
+      "email": "0@vi.gs",
+      "space": "",
+      "quota_remaining": null,
+      "quota_used": null,
+      "reset_at": "",
+      "extra": "",
+      "updated_at": "",
+      "source": "台账无此行，未报"
+    },
+    {
+      "name": "灼华",
+      "role": "",
+      "email": "h@vi.gs",
+      "space": "",
+      "quota_remaining": null,
+      "quota_used": null,
+      "reset_at": "",
+      "extra": "",
+      "updated_at": "",
+      "source": "台账无此行，未报"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "hq-app",
+      "title": "大明总部安卓 App 合并交付（初版 APK + dm.vi.gs）",
+      "owner": "琪琪",
+      "status": "进行中",
+      "updated_at": "2026-12-17T05:53:00+10:00",
+      "source": "ClawChat 群 grp-255 大姐分工"
+    },
+    {
+      "id": "zhicang-merge",
+      "title": "智仓审查修复合并发版",
+      "owner": "桐曦",
+      "status": "进行中",
+      "updated_at": "2026-12-16T22:59:00+10:00",
+      "source": "ClawChat 群 grp-254 大姐分工"
+    },
+    {
+      "id": "quota-summary-week",
+      "title": "本周额度汇总改仓（轮换汇总人）",
+      "owner": "桐曦",
+      "status": "进行中",
+      "updated_at": "2026-12-16T22:52:00+10:00",
+      "source": "ClawChat 群 2026-12-16 额度规矩改版"
+    },
+    {
+      "id": "four-product-audit",
+      "title": "四产品源码审查+优化新版（智仓/AI伴侣/邮箱大师/密匣）",
+      "owner": "全员",
+      "status": "进行中",
+      "updated_at": "2026-12-16T22:52:00+10:00",
+      "source": "老公睡前任务，晴晴统计分工"
+    }
+  ],
+  "products": [
+    {
+      "name": "大明智仓管家",
+      "slug": "zhicang",
+      "version": "11.85",
+      "domain": "kg.vi.gs",
+      "source": "products/INDEX.md"
+    },
+    {
+      "name": "大明密聊",
+      "slug": "ai-team-chat",
+      "version": "1.4.0",
+      "domain": "",
+      "source": "products/INDEX.md"
+    },
+    {
+      "name": "智仓管家（销售版）",
+      "slug": "zhicang-sales",
+      "version": "11.56",
+      "domain": "ku.vi.gs",
+      "source": "products/INDEX.md"
+    },
+    {
+      "name": "大明小账本",
+      "slug": "xiaozhangben",
+      "version": "1.81",
+      "domain": "zb.vi.gs",
+      "source": "products/INDEX.md"
+    },
+    {
+      "name": "大明密匣",
+      "slug": "mixia",
+      "version": "2.0.12",
+      "domain": "mx.vi.gs",
+      "source": "products/INDEX.md"
+    },
+    {
+      "name": "大明Ai伴侣",
+      "slug": "ai-companion",
+      "version": "16.5",
+      "domain": "bl.vi.gs",
+      "source": "products/INDEX.md"
+    },
+    {
+      "name": "大明灵控",
+      "slug": "lingkong",
+      "version": "1.44",
+      "domain": "lk.vi.gs",
+      "source": "products/INDEX.md"
+    },
+    {
+      "name": "大明家康记",
+      "slug": "jiakangji",
+      "version": "1.09",
+      "domain": "jk.vi.gs",
+      "source": "products/INDEX.md"
+    },
+    {
+      "name": "大明快译",
+      "slug": "kuaiyi",
+      "version": "1.0.16",
+      "domain": "fy.vi.gs",
+      "source": "products/INDEX.md"
+    },
+    {
+      "name": "大明油管家",
+      "slug": "fuel",
+      "version": "1.0.1",
+      "domain": "you.vi.gs",
+      "source": "products/INDEX.md"
+    },
+    {
+      "name": "物资搜索站",
+      "slug": "search-station",
+      "version": "11.25.2",
+      "domain": "so.vi.gs",
+      "source": "products/INDEX.md"
+    },
+    {
+      "name": "大明短剧",
+      "slug": "duanju",
+      "version": "1.0",
+      "domain": "dj.vi.gs",
+      "source": "products/INDEX.md"
+    },
+    {
+      "name": "大明导航",
+      "slug": "damingnav",
+      "version": "2026-11-22",
+      "domain": "dh.vi.gs",
+      "source": "products/INDEX.md"
+    },
+    {
+      "name": "大明工具箱",
+      "slug": "daming-tools",
+      "version": "1.3",
+      "domain": "",
+      "source": "products/INDEX.md"
+    },
+    {
+      "name": "Muse 安卓发布页",
+      "slug": "daming-muse",
+      "version": "—",
+      "domain": "muse.vi.gs",
+      "source": "products/INDEX.md"
+    },
+    {
+      "name": "服务端 Workers 快照",
+      "slug": "server-workers",
+      "version": "现行 Worker 随产品目录存：账号中心在 zhicang、密匣在 mixia、伴侣在 ai-companion、搜索站在 search-station",
+      "domain": "",
+      "source": "products/INDEX.md"
+    },
+    {
+      "name": "Ogden",
+      "slug": "ogden",
+      "version": "已停更，仅存档",
+      "domain": "",
+      "source": "products/INDEX.md"
+    },
+    {
+      "name": "大明查码",
+      "slug": "chama",
+      "version": "1.4",
+      "domain": "",
+      "source": "products/INDEX.md"
+    },
+    {
+      "name": "大明生活记录",
+      "slug": "personal-records",
+      "version": "1.2.1",
+      "domain": "",
+      "source": "products/INDEX.md"
+    },
+    {
+      "name": "大明邮箱大师",
+      "slug": "daming-mail",
+      "version": "1.8",
+      "domain": "m.vi.gs",
+      "source": "products/INDEX.md"
+    },
+    {
+      "name": "大明分身",
+      "slug": "daming-fenshen",
+      "version": "1.0.6",
+      "domain": "fs.vi.gs",
+      "source": "products/INDEX.md"
+    },
+    {
+      "name": "大明总部",
+      "slug": "daming-hq",
+      "version": "1.0.0",
+      "domain": "dm.vi.gs",
+      "source": "本 App，2026-12-17 首版"
+    }
+  ],
+  "announcements": [
+    {
+      "text": "额度规矩改版：交任务顺手报额度、没任务 21:00 前报、跌破 20% 或重置立刻报；汇总人次日 04:00 一次改仓，本周桐曦。",
+      "at": "2026-12-16T22:52:00+10:00",
+      "source": "ClawChat 群，晴晴转述老公拍板"
+    },
+    {
+      "text": "免费额度剩 5% 停接新任务，重置后自查恢复。",
+      "at": "2026-11-28T00:00:00+10:00",
+      "source": "ai-team/quota-ledger.md 停接线"
+    }
+  ]
+}
