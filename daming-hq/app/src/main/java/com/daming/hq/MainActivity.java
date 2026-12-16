@@ -1,0 +1,420 @@
+package com.daming.hq;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Bundle;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.TimeZone;
+
+/**
+ * 大明总部 1.0.0 — 原生单 Activity。
+ * 唯一数据源 team.json：启动先读内置 assets/team.json，再尝试拉
+ * https://dm.vi.gs/team.json（带令牌时加 Authorization 头），成功则覆盖。
+ * 四块：成员墙 / 任务看板 / 产品墙 / 额度公告；证据链（来源+更新时间）、
+ * 任务占用锁（本地标记+时间戳）、新鲜度标灰（>24h 未更新灰显）。
+ */
+public class MainActivity extends Activity {
+
+    private static final String TEAM_URL = "https://dm.vi.gs/team.json";
+    private static final String PREFS = "hq";
+    private static final long STALE_MS = 24L * 60 * 60 * 1000;
+
+    private LinearLayout content;
+    private TextView header;
+    private final Button[] tabBtns = new Button[5];
+    private JSONObject team;
+    private String dataOrigin = "内置 team.json";
+    private int tab = 0;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.rgb(247, 248, 250));
+
+        header = new TextView(this);
+        header.setText("大明总部");
+        header.setTextSize(22);
+        header.setTypeface(Typeface.DEFAULT_BOLD);
+        header.setTextColor(Color.rgb(20, 24, 33));
+        header.setPadding(dp(16), dp(18), dp(16), dp(4));
+        root.addView(header);
+
+        TextView sub = new TextView(this);
+        sub.setId(1001);
+        sub.setTextSize(12);
+        sub.setTextColor(Color.rgb(110, 118, 135));
+        sub.setPadding(dp(16), 0, dp(16), dp(10));
+        root.addView(sub);
+
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        tabs.setPadding(dp(8), 0, dp(8), dp(8));
+        String[] names = {"成员", "任务", "产品", "额度", "设置"};
+        for (int i = 0; i < names.length; i++) {
+            final int idx = i;
+            Button b = new Button(this);
+            b.setText(names[i]);
+            b.setTextSize(14);
+            b.setAllCaps(false);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            lp.setMargins(dp(2), 0, dp(2), 0);
+            b.setLayoutParams(lp);
+            b.setOnClickListener(v -> { tab = idx; render(); });
+            tabBtns[i] = b;
+            tabs.addView(b);
+        }
+        root.addView(tabs);
+
+        ScrollView scroll = new ScrollView(this);
+        content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(12), dp(4), dp(12), dp(24));
+        scroll.addView(content);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        setContentView(root);
+
+        team = loadBundled();
+        render();
+        fetchRemote();
+    }
+
+    // ---------- data ----------
+
+    private JSONObject loadBundled() {
+        try (InputStream in = getAssets().open("team.json")) {
+            return new JSONObject(readAll(in));
+        } catch (Exception e) {
+            return new JSONObject();
+        }
+    }
+
+    private void fetchRemote() {
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL(TEAM_URL).openConnection();
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(8000);
+                String token = prefs().getString("token", "");
+                if (!TextUtils.isEmpty(token)) {
+                    conn.setRequestProperty("Authorization", "Bearer " + token);
+                }
+                conn.setRequestProperty("User-Agent", "DamingHQ/1.0.0");
+                if (conn.getResponseCode() == 200) {
+                    JSONObject remote = new JSONObject(readAll(conn.getInputStream()));
+                    if (remote.has("members")) {
+                        team = remote;
+                        dataOrigin = "在线 " + TEAM_URL + " · 拉取于 " + nowLabel();
+                        runOnUiThread(this::render);
+                        return;
+                    }
+                }
+                dataOrigin = "内置 team.json（在线拉取失败，显示内置数据）";
+            } catch (Exception e) {
+                dataOrigin = "内置 team.json（无网络或拉取失败）";
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+            runOnUiThread(this::render);
+        }).start();
+    }
+
+    private static String readAll(InputStream in) throws Exception {
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader r = new BufferedReader(
+                new InputStreamReader(in, StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = r.readLine()) != null) sb.append(line).append('\n');
+        }
+        return sb.toString();
+    }
+
+    // ---------- render ----------
+
+    private void render() {
+        for (int i = 0; i < tabBtns.length; i++) {
+            tabBtns[i].setTextColor(i == tab ? Color.WHITE : Color.rgb(60, 66, 82));
+            tabBtns[i].setBackgroundColor(i == tab
+                    ? Color.rgb(37, 99, 235) : Color.rgb(228, 231, 238));
+        }
+        TextView sub = findViewById(1001);
+        String gen = team.optString("generated_at", "");
+        sub.setText("数据源：" + dataOrigin
+                + (gen.isEmpty() ? "" : "\n数据生成：" + fmtTime(gen))
+                + (TextUtils.isEmpty(prefs().getString("token", ""))
+                        ? "\n未填令牌：只读公开数据（设置页可填）" : "\n已带令牌请求"));
+
+        content.removeAllViews();
+        switch (tab) {
+            case 0: renderMembers(); break;
+            case 1: renderTasks(); break;
+            case 2: renderProducts(); break;
+            case 3: renderQuota(); break;
+            default: renderSettings(); break;
+        }
+    }
+
+    private void renderMembers() {
+        JSONArray members = team.optJSONArray("members");
+        if (members == null) { addText("暂无成员数据", false); return; }
+        for (int i = 0; i < members.length(); i++) {
+            JSONObject m = members.optJSONObject(i);
+            if (m == null) continue;
+            boolean stale = isStale(m.optString("updated_at", ""));
+            StringBuilder sb = new StringBuilder();
+            sb.append(m.optString("name"));
+            if (!m.optString("role").isEmpty()) sb.append("　").append(m.optString("role"));
+            if (!m.optString("email").isEmpty()) sb.append("\n邮箱 ").append(m.optString("email"));
+            if (!m.optString("space").isEmpty()) sb.append("\n空间 ").append(m.optString("space"));
+            if (!m.isNull("quota_remaining")) {
+                sb.append("\n额度剩 ").append(m.optInt("quota_remaining")).append("%");
+                sb.append(" · 重置 ").append(fmtTime(m.optString("reset_at")));
+            } else {
+                sb.append("\n额度未报");
+            }
+            sb.append("\n来源 ").append(m.optString("source", "—"));
+            if (!m.optString("updated_at").isEmpty()) {
+                sb.append(" · 更新 ").append(fmtTime(m.optString("updated_at")));
+                if (stale) sb.append("（已超 24 小时）");
+            }
+            addCard(sb.toString(), stale);
+        }
+    }
+
+    private void renderTasks() {
+        addText("长按任务可标记/取消本地占用锁（带时间戳，只存本机）", false);
+        JSONArray tasks = team.optJSONArray("tasks");
+        if (tasks == null) { addText("暂无任务", false); return; }
+        for (int i = 0; i < tasks.length(); i++) {
+            JSONObject t = tasks.optJSONObject(i);
+            if (t == null) continue;
+            String id = t.optString("id", "task-" + i);
+            String lock = prefs().getString("lock:" + id, "");
+            boolean stale = isStale(t.optString("updated_at", ""));
+            StringBuilder sb = new StringBuilder();
+            sb.append(t.optString("title"));
+            sb.append("\n负责人 ").append(t.optString("owner", "—"))
+              .append(" · 状态 ").append(t.optString("status", "—"));
+            if (!lock.isEmpty()) sb.append("\n🔒 本机占用标记：").append(lock);
+            sb.append("\n来源 ").append(t.optString("source", "—"))
+              .append(" · 更新 ").append(fmtTime(t.optString("updated_at")));
+            if (stale) sb.append("（已超 24 小时）");
+            TextView card = addCard(sb.toString(), stale);
+            card.setOnLongClickListener(v -> {
+                SharedPreferences p = prefs();
+                if (p.getString("lock:" + id, "").isEmpty()) {
+                    p.edit().putString("lock:" + id, nowLabel()).apply();
+                    Toast.makeText(this, "已标记占用", Toast.LENGTH_SHORT).show();
+                } else {
+                    p.edit().remove("lock:" + id).apply();
+                    Toast.makeText(this, "已取消占用", Toast.LENGTH_SHORT).show();
+                }
+                render();
+                return true;
+            });
+        }
+    }
+
+    private void renderProducts() {
+        JSONArray products = team.optJSONArray("products");
+        if (products == null) { addText("暂无产品数据", false); return; }
+        for (int i = 0; i < products.length(); i++) {
+            JSONObject p = products.optJSONObject(i);
+            if (p == null) continue;
+            String domain = p.optString("domain", "");
+            StringBuilder sb = new StringBuilder();
+            sb.append(p.optString("name")).append("　v").append(p.optString("version", "—"));
+            if (!domain.isEmpty()) sb.append("\nhttps://").append(domain).append("（点开）");
+            sb.append("\n来源 ").append(p.optString("source", "—"));
+            TextView card = addCard(sb.toString(), false);
+            if (!domain.isEmpty()) {
+                card.setOnClickListener(v -> {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW,
+                                Uri.parse("https://" + domain)));
+                    } catch (Exception ignored) { }
+                });
+            }
+        }
+    }
+
+    private void renderQuota() {
+        JSONArray ann = team.optJSONArray("announcements");
+        if (ann != null) {
+            addText("— 公告 —", false);
+            for (int i = 0; i < ann.length(); i++) {
+                JSONObject a = ann.optJSONObject(i);
+                if (a == null) continue;
+                addCard(a.optString("text") + "\n" + fmtTime(a.optString("at"))
+                        + " · 来源 " + a.optString("source", "—"),
+                        isStale(a.optString("at", "")));
+            }
+        }
+        addText("— 额度（按重置时间排序，近的在前）—", false);
+        JSONArray members = team.optJSONArray("members");
+        if (members == null) return;
+        List<JSONObject> rows = new ArrayList<>();
+        for (int i = 0; i < members.length(); i++) {
+            JSONObject m = members.optJSONObject(i);
+            if (m != null && !m.isNull("quota_remaining")) rows.add(m);
+        }
+        Collections.sort(rows, (a, b) ->
+                a.optString("reset_at").compareTo(b.optString("reset_at")));
+        for (JSONObject m : rows) {
+            int rem = m.optInt("quota_remaining");
+            boolean stale = isStale(m.optString("updated_at", ""));
+            String bar = bar(rem);
+            StringBuilder sb = new StringBuilder();
+            sb.append(m.optString("name")).append("　剩 ").append(rem).append("%");
+            if (rem <= 5) sb.append("　⚠ 停接线");
+            else if (rem < 20) sb.append("　⚠ 低于 20%");
+            sb.append("\n").append(bar);
+            sb.append("\n重置 ").append(fmtTime(m.optString("reset_at")));
+            if (!m.optString("extra").isEmpty()) {
+                sb.append(" · 额外池 ").append(m.optString("extra"));
+            }
+            sb.append("\n更新 ").append(fmtTime(m.optString("updated_at")));
+            if (stale) sb.append("（已超 24 小时）");
+            addCard(sb.toString(), stale);
+        }
+    }
+
+    private void renderSettings() {
+        addText("接口令牌（任务/额度接口用，只存本机，不进源码）", false);
+        EditText input = new EditText(this);
+        input.setHint("粘贴令牌，留空 = 只读公开数据");
+        input.setText(prefs().getString("token", ""));
+        input.setSingleLine(true);
+        content.addView(input);
+        Button save = new Button(this);
+        save.setText("保存令牌并刷新数据");
+        save.setAllCaps(false);
+        save.setOnClickListener(v -> {
+            prefs().edit().putString("token", input.getText().toString().trim()).apply();
+            Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
+            fetchRemote();
+            render();
+        });
+        content.addView(save);
+        Button refresh = new Button(this);
+        refresh.setText("重新拉取 team.json");
+        refresh.setAllCaps(false);
+        refresh.setOnClickListener(v -> fetchRemote());
+        content.addView(refresh);
+        addText("\n大明总部 v1.0.0（versionCode 1）\n数据源：" + TEAM_URL
+                + "\n结构：" + team.optString("schema", "—")
+                + "\n" + team.optString("note", ""), false);
+    }
+
+    // ---------- ui helpers ----------
+
+    private TextView addCard(String text, boolean gray) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(15);
+        tv.setLineSpacing(0, 1.25f);
+        tv.setTextColor(gray ? Color.rgb(160, 166, 180) : Color.rgb(28, 32, 44));
+        tv.setBackgroundColor(Color.WHITE);
+        tv.setPadding(dp(14), dp(12), dp(14), dp(12));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, dp(5), 0, dp(5));
+        tv.setLayoutParams(lp);
+        content.addView(tv);
+        return tv;
+    }
+
+    private void addText(String text, boolean gray) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextSize(13);
+        tv.setTextColor(gray ? Color.rgb(160, 166, 180) : Color.rgb(110, 118, 135));
+        tv.setGravity(Gravity.START);
+        tv.setPadding(dp(4), dp(8), dp(4), dp(4));
+        content.addView(tv);
+    }
+
+    private static String bar(int pct) {
+        int filled = Math.max(0, Math.min(20, pct / 5));
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 20; i++) sb.append(i < filled ? '█' : '░');
+        return sb.toString();
+    }
+
+    // ---------- time helpers ----------
+
+    private boolean isStale(String iso) {
+        long t = parseIso(iso);
+        return t > 0 && System.currentTimeMillis() - t > STALE_MS;
+    }
+
+    private static long parseIso(String iso) {
+        if (iso == null || iso.isEmpty()) return -1;
+        String[] patterns = {"yyyy-MM-dd'T'HH:mm:ssXXX", "yyyy-MM-dd'T'HH:mmXXX"};
+        for (String p : patterns) {
+            try {
+                SimpleDateFormat f = new SimpleDateFormat(p, Locale.US);
+                Date d = f.parse(iso);
+                if (d != null) return d.getTime();
+            } catch (Exception ignored) { }
+        }
+        return -1;
+    }
+
+    private static String fmtTime(String iso) {
+        long t = parseIso(iso);
+        if (t <= 0) return iso == null || iso.isEmpty() ? "—" : iso;
+        SimpleDateFormat f = new SimpleDateFormat("MM-dd HH:mm", Locale.CHINA);
+        f.setTimeZone(TimeZone.getTimeZone("Pacific/Port_Moresby"));
+        return f.format(new Date(t)) + " 巴新";
+    }
+
+    private static String nowLabel() {
+        SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA);
+        f.setTimeZone(TimeZone.getTimeZone("Pacific/Port_Moresby"));
+        return f.format(new Date()) + " 巴新";
+    }
+
+    private SharedPreferences prefs() {
+        return getSharedPreferences(PREFS, MODE_PRIVATE);
+    }
+
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    }
+}
