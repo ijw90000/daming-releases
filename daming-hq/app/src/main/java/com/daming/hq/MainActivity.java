@@ -15,6 +15,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -44,7 +45,9 @@ import java.util.Locale;
 import java.util.TimeZone;
 
 /**
- * 大明总部 1.2.0 — 原生单 Activity，深蓝+金总部大楼主题视觉升级。
+ * 大明总部 1.3.0 — 原生单 Activity，3D 立体虚拟总部大楼首页（Canvas 真 3D 投影，
+ * 可拖动旋转/双指缩放，楼层对应成员/任务/产品/额度，点楼层进入；失败自动降级平面），
+ * 深蓝+金主题。无第三方库，本地渲染不依赖外网，弱网/低端机可用。
  * 唯一数据源 team.json：启动先显示本机缓存（上次拉取成功的数据），
  * 无缓存才用内置 assets/team.json；再拉 https://dm.vi.gs/team.json
  * （带令牌时加 Authorization 头），成功覆盖并写缓存。弱网重试+ETag。
@@ -58,8 +61,8 @@ public class MainActivity extends Activity {
     private static final String TEAM_URL = "https://dm.vi.gs/team.json";
     private static final String VERSION_URL = "https://dm.vi.gs/version.json";
     // 发版时与 app/build.gradle 的 versionCode/versionName 同步改
-    private static final int APP_VERSION_CODE = 4;
-    private static final String APP_VERSION_NAME = "1.2.0";
+    private static final int APP_VERSION_CODE = 5;
+    private static final String APP_VERSION_NAME = "1.3.0";
     private static final String PREFS = "hq";
     private static final long STALE_MS = 24L * 60 * 60 * 1000;
 
@@ -83,13 +86,14 @@ public class MainActivity extends Activity {
     private volatile boolean fetching;
     private volatile long lastFetchAt;
     private String fetchStatus = "";
-    private final LinearLayout[] tabBtns = new LinearLayout[5];
+    private final LinearLayout[] tabBtns = new LinearLayout[6];
     private JSONObject team;
     private String dataOrigin = "内置 team.json";
     private String updateNotice = "";
     private String updateUrl = "";
     private int tab = 0;
     private int animIndex = 0;
+    private float towerAngle = 0.6f; // 3D 大楼角度跨重绘保留
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -123,6 +127,7 @@ public class MainActivity extends Activity {
         setContentView(root);
 
         if (savedInstanceState != null) tab = savedInstanceState.getInt("tab", 0);
+        else if (!prefs().getBoolean("home3d", true)) tab = 1; // 关闭 3D 首页时直达成员页
         team = loadCached();
         if (team == null) {
             team = loadBundled();
@@ -244,8 +249,8 @@ public class MainActivity extends Activity {
         nav.setPadding(dp(10), dp(8), dp(10), dp(12));
         nav.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0xE6122148, 0xF2060D22}));
-        String[] icons = {"👥", "📋", "📦", "🔋", "⚙️"};
-        String[] names = {"成员", "任务", "产品", "额度", "设置"};
+        String[] icons = {"🏢", "👥", "📋", "📦", "🔋", "⚙️"};
+        String[] names = {"大楼", "成员", "任务", "产品", "额度", "设置"};
         for (int i = 0; i < names.length; i++) {
             final int idx = i;
             LinearLayout item = new LinearLayout(this);
@@ -449,7 +454,7 @@ public class MainActivity extends Activity {
 
     /** 数据刷新后重绘但保留滚动位置；设置页不重绘内容，免得清空正在输入的令牌。 */
     private void renderKeepScroll() {
-        if (tab == 4) { renderHeader(); return; }
+        if (tab == 5) { renderHeader(); return; }
         int y = scrollView == null ? 0 : scrollView.getScrollY();
         render();
         if (scrollView != null) scrollView.post(() -> scrollView.scrollTo(0, y));
@@ -473,12 +478,80 @@ public class MainActivity extends Activity {
         content.removeAllViews();
         animIndex = 0;
         switch (tab) {
-            case 0: renderMembers(); break;
-            case 1: renderTasks(); break;
-            case 2: renderProducts(); break;
-            case 3: renderQuota(); break;
+            case 0: renderHome3d(); break;
+            case 1: renderMembers(); break;
+            case 2: renderTasks(); break;
+            case 3: renderProducts(); break;
+            case 4: renderQuota(); break;
             default: renderSettings(); break;
         }
+    }
+
+    /** 3D 总部大楼首页：拖动旋转、双指缩放、点楼层进入对应数据页。 */
+    private void renderHome3d() {
+        JSONArray members = team.optJSONArray("members");
+        JSONArray tasks = team.optJSONArray("tasks");
+        JSONArray products = team.optJSONArray("products");
+        int mCount = members == null ? 0 : members.length();
+        int tCount = tasks == null ? 0 : tasks.length();
+        int pCount = products == null ? 0 : products.length();
+        int quotaAvg = -1, quotaN = 0, quotaSum = 0;
+        if (members != null) {
+            for (int i = 0; i < members.length(); i++) {
+                JSONObject m = members.optJSONObject(i);
+                if (m != null && !m.isNull("quota_remaining")) {
+                    quotaSum += m.optInt("quota_remaining"); quotaN++;
+                }
+            }
+        }
+        if (quotaN > 0) quotaAvg = quotaSum / quotaN;
+
+        Building3dView tower = new Building3dView(this);
+        tower.setCounts(mCount, tCount, pCount, quotaAvg);
+        tower.setOnFloorTap(tabIdx -> { tab = tabIdx; render(); });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(440));
+        lp.setMargins(0, dp(4), 0, 0);
+        tower.setLayoutParams(lp);
+        tower.setBackground(glassBg(24));
+        tower.setElevation(dp(6));
+        content.addView(tower);
+
+        TextView hint = text("👆 拖动旋转大楼 · 双指缩放 · 点楼层进入", 12.5f, MUTED, false);
+        hint.setGravity(Gravity.CENTER);
+        hint.setPadding(0, dp(10), 0, dp(2));
+        content.addView(hint);
+
+        // 楼层按钮（与 3D 楼层一一对应，3D 点不准时点这里）
+        addFloorButton("4F", "👥 成员层", mCount + " 位成员住在顶层", 1, 0xFFF6DC8A);
+        addFloorButton("3F", "📋 任务层", tCount + " 个任务在推进", 2, 0xFF7FB2FF);
+        addFloorButton("2F", "📦 产品层", pCount + " 个产品在展厅", 3, 0xFF9BE8C3);
+        addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队平均剩 " + quotaAvg + "%", 4, 0xFFFFC98A);
+        addText("大楼本地 3D 渲染，不耗流量；数据仍走 team.json 缓存/拉取，弱网先看旧数据。");
+    }
+
+    private void addFloorButton(String floor, String title, String sub, int tabIdx, int accent) {
+        LinearLayout card = glassCard(false);
+        LinearLayout row = hRow();
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView badge = text(floor, 16, 0xFF2A2005, true);
+        badge.setGravity(Gravity.CENTER);
+        GradientDrawable bd = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{lighten(accent), accent});
+        bd.setCornerRadius(dp(12));
+        badge.setBackground(bd);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(52), dp(44));
+        blp.setMargins(0, 0, dp(14), 0);
+        badge.setLayoutParams(blp);
+        row.addView(badge);
+        LinearLayout col = vCol();
+        col.addView(text(title, 17, INK, true));
+        col.addView(text(sub, 12.5f, MUTED, false));
+        row.addView(col);
+        row.addView(text("›", 26, GOLD_LIGHT, true));
+        card.addView(row);
+        card.setOnClickListener(v -> { tab = tabIdx; render(); });
+        addAnimated(card);
     }
 
     private void renderMembers() {
@@ -688,7 +761,7 @@ public class MainActivity extends Activity {
     private void renderSettings() {
         addSection("设置", "接口令牌只存本机，不进源码");
         LinearLayout card = glassCard(false);
-        card.addView(text("接口令牌（任务/额度接口用）", 14, MUTED, false));
+        card.addView(text("接口令牌（现在不用填，team.json 公开只读；以后接口带令牌时再填）", 14, MUTED, false));
         EditText input = new EditText(this);
         input.setHint("粘贴令牌，留空 = 只读公开数据");
         input.setHintTextColor(FAINT);
@@ -718,6 +791,15 @@ public class MainActivity extends Activity {
             render();
         });
         addAnimated(save);
+        boolean home3d = prefs().getBoolean("home3d", true);
+        Button homeToggle = ghostButton(home3d ? "🏢 3D 大楼首页：开（点此关闭）" : "🏢 3D 大楼首页：关（点此开启）");
+        homeToggle.setOnClickListener(v -> {
+            prefs().edit().putBoolean("home3d", !home3d).apply();
+            Toast.makeText(this, home3d ? "已关闭，下次打开直达成员页" : "已开启，下次打开先看 3D 大楼",
+                    Toast.LENGTH_SHORT).show();
+            render();
+        });
+        addAnimated(homeToggle);
         Button refresh = ghostButton("重新拉取 team.json");
         refresh.setOnClickListener(v -> fetchRemote());
         addAnimated(refresh);
@@ -995,6 +1077,418 @@ public class MainActivity extends Activity {
     }
 
     // ---------- custom views ----------
+
+    /**
+     * 3D 立体虚拟总部大楼：Canvas 真 3D 投影（透视+画家算法），无第三方库、本地渲染。
+     * 主楼四层：4F 成员 / 3F 任务 / 2F 产品 / 1F 额度，点楼层进对应数据页；
+     * 拖动旋转、双指缩放、闲置慢转。渲染异常自动降级平面剪影，楼层按钮照常可用。
+     */
+    private class Building3dView extends View {
+
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private java.util.function.IntConsumer listener;
+        private int mCount, tCount, pCount, quotaAvg = -1;
+        private float angle = towerAngle;
+        private float velocity = 0f;
+        private float zoom = 1f;
+        private float lastX, lastY, downX, downY, pinchDist;
+        private long downAt, lastTouchAt;
+        private boolean degraded = false;
+        // 上一帧楼层命中多边形：{tab, depth, x1,y1,x2,y2,...}
+        private final List<float[]> hitPolys = new ArrayList<>();
+
+        private static final float HW = 1.55f, HD = 1.55f, FLOOR_H = 1.22f;
+        private static final float TILT = 0.40f;
+        // 楼层自下而上：额度/产品/任务/成员
+        private final int[] FLOOR_TABS = {4, 3, 2, 1};
+        private final String[] FLOOR_LABELS = {"1F 额度", "2F 产品", "3F 任务", "4F 成员"};
+        private final int[] FLOOR_ACCENTS = {0xFFFFC98A, 0xFF9BE8C3, 0xFF7FB2FF, 0xFFF6DC8A};
+
+        Building3dView(Context c) { super(c); }
+
+        void setCounts(int m, int t, int p, int q) { mCount = m; tCount = t; pCount = p; quotaAvg = q; }
+        void setOnFloorTap(java.util.function.IntConsumer l) { listener = l; }
+
+        private float[] project(float x, float y, float z, float cx, float cy, float scale) {
+            float cosA = (float) Math.cos(angle), sinA = (float) Math.sin(angle);
+            float x1 = x * cosA + z * sinA;
+            float z1 = -x * sinA + z * cosA;
+            float sx = cx + x1 * scale;
+            float sy = cy + (-y * (float) Math.cos(TILT) + z1 * (float) Math.sin(TILT)) * scale;
+            return new float[]{sx, sy, z1};
+        }
+
+        private class Face {
+            float[][] pts; // 3D corners BL,BR,TR,TL
+            int color; int tab = -1; int winCols, winRows; int winColor;
+            float depth;
+        }
+
+        private void addBox(List<Face> faces, float cx, float cz, float hw, float hd,
+                            float y0, float y1, int tab, int accent, boolean windows) {
+            float[][][] defs = {
+                {{cx-hw,y0,cz+hd},{cx+hw,y0,cz+hd},{cx+hw,y1,cz+hd},{cx-hw,y1,cz+hd}}, // front
+                {{cx+hw,y0,cz-hd},{cx-hw,y0,cz-hd},{cx-hw,y1,cz-hd},{cx+hw,y1,cz-hd}}, // back
+                {{cx+hw,y0,cz+hd},{cx+hw,y0,cz-hd},{cx+hw,y1,cz-hd},{cx+hw,y1,cz+hd}}, // right
+                {{cx-hw,y0,cz-hd},{cx-hw,y0,cz+hd},{cx-hw,y1,cz+hd},{cx-hw,y1,cz-hd}}, // left
+                {{cx-hw,y1,cz+hd},{cx+hw,y1,cz+hd},{cx+hw,y1,cz-hd},{cx-hw,y1,cz-hd}}, // top
+            };
+            float[][] normals = {{0,0,1},{0,0,-1},{1,0,0},{-1,0,0},{0,1,0}};
+            int[] shades = {0xFF16295C, 0xFF0B173A, 0xFF10224E, 0xFF0D1C42, 0xFF1E3A7D};
+            float sinA = (float) Math.sin(angle), cosA = (float) Math.cos(angle);
+            for (int i = 0; i < defs.length; i++) {
+                float nz = -normals[i][0] * sinA + normals[i][2] * cosA;
+                if (i < 4 && nz <= 0.03f) continue; // 背面剔除
+                Face f = new Face();
+                f.pts = defs[i];
+                f.color = shades[i];
+                f.tab = tab;
+                f.winColor = accent;
+                if (windows && i < 4) { f.winCols = 5; f.winRows = 2; }
+                faces.add(f);
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            try {
+                if (degraded) { drawFlat(canvas); return; }
+                draw3d(canvas);
+            } catch (Exception e) {
+                degraded = true;
+                try { drawFlat(canvas); } catch (Exception ignored) { }
+                return;
+            }
+            if (tab == 0 && isAttachedToWindow()) {
+                long now = System.currentTimeMillis();
+                if (Math.abs(velocity) > 0.0004f) {
+                    angle += velocity;
+                    velocity *= 0.94f;
+                } else if (now - lastTouchAt > 2500) {
+                    angle += 0.0028f; // 闲置慢转
+                }
+                towerAngle = angle;
+                postInvalidateDelayed(33);
+            }
+        }
+
+        private void draw3d(Canvas canvas) {
+            int w = getWidth(), h = getHeight();
+            // 夜空
+            paint.setShader(new LinearGradient(0, 0, 0, h,
+                    new int[]{0xFF1E3A7D, NAVY_MID, NAVY_DEEP}, null, Shader.TileMode.CLAMP));
+            canvas.drawRect(0, 0, w, h, paint);
+            paint.setShader(null);
+            paint.setColor(0xCCFFFFFF);
+            long seed = 7;
+            for (int i = 0; i < 60; i++) {
+                seed = seed * 6364136223846793005L + 1442695040888963407L;
+                float x = (seed >>> 33) % Math.max(1, w);
+                seed = seed * 6364136223846793005L + 1442695040888963407L;
+                float y = (seed >>> 33) % Math.max(1, h * 2 / 5);
+                paint.setAlpha(50 + (int) ((seed >>> 40) % 150));
+                canvas.drawCircle(x, y, dp(1), paint);
+            }
+            paint.setAlpha(255);
+            float mx = w - dp(46), my = dp(42);
+            paint.setColor(0x33F6DC8A); canvas.drawCircle(mx, my, dp(28), paint);
+            paint.setColor(0xFFF6DC8A); canvas.drawCircle(mx, my, dp(14), paint);
+            paint.setColor(0xFF1E3A7D); canvas.drawCircle(mx - dp(6), my - dp(4), dp(12), paint);
+
+            float cx = w / 2f, cy = h * 0.86f;
+            float scale = Math.min(w / 8.6f, h / 7.8f) * zoom;
+
+            // 广场地面
+            android.graphics.Path ground = new android.graphics.Path();
+            for (int i = 0; i <= 44; i++) {
+                double a = i * Math.PI * 2 / 44;
+                float[] p = project((float) (Math.cos(a) * 5.3), 0, (float) (Math.sin(a) * 5.3), cx, cy, scale);
+                if (i == 0) ground.moveTo(p[0], p[1]); else ground.lineTo(p[0], p[1]);
+            }
+            paint.setColor(0xFF0A1735);
+            canvas.drawPath(ground, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(1));
+            for (float r : new float[]{5.3f, 4.1f, 2.9f}) {
+                android.graphics.Path ring = new android.graphics.Path();
+                for (int i = 0; i <= 44; i++) {
+                    double a = i * Math.PI * 2 / 44;
+                    float[] p = project((float) (Math.cos(a) * r), 0, (float) (Math.sin(a) * r), cx, cy, scale);
+                    if (i == 0) ring.moveTo(p[0], p[1]); else ring.lineTo(p[0], p[1]);
+                }
+                paint.setColor(0x55D4AF37);
+                canvas.drawPath(ring, paint);
+            }
+            paint.setStyle(Paint.Style.FILL);
+
+            // 建筑群
+            List<Face> faces = new ArrayList<>();
+            addBox(faces, -2.95f, 0.55f, 0.78f, 0.78f, 0, 2.0f, -1, GOLD, true);
+            addBox(faces, 2.95f, -0.35f, 0.85f, 0.85f, 0, 2.75f, -1, GOLD, true);
+            for (int i = 0; i < 4; i++) {
+                addBox(faces, 0, 0, HW, HD, i * FLOOR_H, (i + 1) * FLOOR_H,
+                        FLOOR_TABS[i], FLOOR_ACCENTS[i], true);
+            }
+            float topY = 4 * FLOOR_H;
+            // 金顶金字塔（4 个三角面）
+            float[][] base = {{-HW, topY, HD}, {HW, topY, HD}, {HW, topY, -HD}, {-HW, topY, -HD}};
+            int[] roofShades = {0xFFB8860B, 0xFF9A7B24, 0xFF7A5F18, 0xFF8F6E1E};
+            for (int i = 0; i < 4; i++) {
+                Face f = new Face();
+                float[] a = base[i], b = base[(i + 1) % 4];
+                f.pts = new float[][]{a, b, {0, topY + 0.95f, 0}, {0, topY + 0.95f, 0}};
+                f.color = roofShades[i];
+                faces.add(f);
+            }
+            for (Face f : faces) {
+                float d = 0;
+                for (float[] p : f.pts) d += project(p[0], p[1], p[2], cx, cy, scale)[2];
+                f.depth = d / f.pts.length;
+            }
+            Collections.sort(faces, (a, b) -> Float.compare(a.depth, b.depth));
+
+            hitPolys.clear();
+            float[][] labelAnchor = new float[4][];
+            for (Face f : faces) {
+                float[][] sp = new float[f.pts.length][];
+                android.graphics.Path path = new android.graphics.Path();
+                float maxX = -1e9f, midY = 0;
+                for (int i = 0; i < f.pts.length; i++) {
+                    sp[i] = project(f.pts[i][0], f.pts[i][1], f.pts[i][2], cx, cy, scale);
+                    if (i == 0) path.moveTo(sp[i][0], sp[i][1]); else path.lineTo(sp[i][0], sp[i][1]);
+                    maxX = Math.max(maxX, sp[i][0]);
+                    midY += sp[i][1];
+                }
+                path.close();
+                paint.setColor(f.color);
+                canvas.drawPath(path, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(dp(1));
+                paint.setColor(f.tab >= 0 ? 0x88D4AF37 : 0x44D4AF37);
+                canvas.drawPath(path, paint);
+                paint.setStyle(Paint.Style.FILL);
+                if (f.winCols > 0) drawWindows(canvas, f, cx, cy, scale);
+                if (f.tab >= 0) {
+                    float[] hp = new float[2 + sp.length * 2];
+                    hp[0] = f.tab; hp[1] = f.depth;
+                    for (int i = 0; i < sp.length; i++) { hp[2 + i * 2] = sp[i][0]; hp[3 + i * 2] = sp[i][1]; }
+                    hitPolys.add(hp);
+                    int fi = floorIndex(f.tab);
+                    float[] c = project(0, (fi + 0.5f) * FLOOR_H, 0, cx, cy, scale);
+                    if (labelAnchor[fi] == null || maxX > labelAnchor[fi][0]) {
+                        labelAnchor[fi] = new float[]{maxX, c[1]};
+                    }
+                }
+            }
+
+            // 旗杆 + 红旗（飘动）
+            float[] apex = project(0, topY + 0.95f, 0, cx, cy, scale);
+            paint.setColor(GOLD_LIGHT);
+            paint.setStrokeWidth(dp(2));
+            canvas.drawLine(apex[0], apex[1], apex[0], apex[1] - dp(30), paint);
+            float wave = (float) Math.sin(System.currentTimeMillis() / 280.0) * dp(3);
+            android.graphics.Path flag = new android.graphics.Path();
+            flag.moveTo(apex[0], apex[1] - dp(30));
+            flag.lineTo(apex[0] + dp(26), apex[1] - dp(25) + wave);
+            flag.lineTo(apex[0], apex[1] - dp(19));
+            flag.close();
+            paint.setColor(0xFFE5484D);
+            canvas.drawPath(flag, paint);
+
+            // 楼顶招牌
+            paint.setTextAlign(Paint.Align.CENTER);
+            paint.setTypeface(Typeface.DEFAULT_BOLD);
+            paint.setTextSize(dp(19));
+            paint.setColor(GOLD_LIGHT);
+            paint.setShadowLayer(dp(6), 0, 0, 0xFFD4AF37);
+            canvas.drawText("大 明 总 部", cx, Math.max(dp(30), apex[1] - dp(44)), paint);
+            paint.setShadowLayer(0, 0, 0, 0);
+
+            // 楼层标签（右侧引线药丸）
+            paint.setTextSize(dp(12));
+            for (int i = 0; i < 4; i++) {
+                if (labelAnchor[i] == null) continue;
+                String label = FLOOR_LABELS[i] + " " + floorCount(i);
+                float tw = paint.measureText(label) + dp(16);
+                float lx = Math.min(labelAnchor[i][0] + dp(14), w - tw - dp(6));
+                float ly = labelAnchor[i][1];
+                paint.setColor(0xAA0A1735);
+                canvas.drawRoundRect(lx, ly - dp(13), lx + tw, ly + dp(13), dp(13), dp(13), paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(dp(1));
+                paint.setColor(FLOOR_ACCENTS[i]);
+                canvas.drawRoundRect(lx, ly - dp(13), lx + tw, ly + dp(13), dp(13), dp(13), paint);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(0x66D4AF37);
+                canvas.drawLine(labelAnchor[i][0], ly, lx, ly, paint);
+                paint.setColor(INK);
+                paint.setTextAlign(Paint.Align.CENTER);
+                canvas.drawText(label, lx + tw / 2f, ly + dp(4), paint);
+            }
+            paint.setTextAlign(Paint.Align.LEFT);
+
+            // 金色浮尘（克制，低端机无压力）
+            long t = System.currentTimeMillis();
+            paint.setColor(GOLD_LIGHT);
+            for (int i = 0; i < 22; i++) {
+                float px = (i * 137 % Math.max(1, w));
+                float py = h - ((t / 40 + i * 89) % Math.max(1, h));
+                paint.setAlpha(40 + (i * 37) % 90);
+                canvas.drawCircle(px, py, dp(1), paint);
+            }
+            paint.setAlpha(255);
+        }
+
+        private int floorIndex(int tabIdx) {
+            for (int i = 0; i < FLOOR_TABS.length; i++) if (FLOOR_TABS[i] == tabIdx) return i;
+            return 0;
+        }
+
+        private String floorCount(int i) {
+            switch (i) {
+                case 0: return quotaAvg < 0 ? "" : quotaAvg + "%";
+                case 1: return pCount + "个";
+                case 2: return tCount + "个";
+                default: return mCount + "位";
+            }
+        }
+
+        private void drawWindows(Canvas canvas, Face f, float cx, float cy, float scale) {
+            float[] bl = f.pts[0], br = f.pts[1], tr = f.pts[2], tl = f.pts[3];
+            long seed = (long) (bl[0] * 100 + bl[1] * 10 + bl[2] * 1000);
+            for (int c = 0; c < f.winCols; c++) {
+                for (int r = 0; r < f.winRows; r++) {
+                    seed = seed * 6364136223846793005L + 1442695040888963407L;
+                    boolean lit = ((seed >>> 40) % 100) >= 30;
+                    float u0 = (c + 0.22f) / f.winCols, u1 = (c + 0.78f) / f.winCols;
+                    float v0 = (r + 0.25f) / f.winRows, v1 = (r + 0.75f) / f.winRows;
+                    android.graphics.Path win = new android.graphics.Path();
+                    float[][] uv = {{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}};
+                    for (int k = 0; k < 4; k++) {
+                        float u = uv[k][0], v = uv[k][1];
+                        float x = lerp(lerp(bl[0], br[0], u), lerp(tl[0], tr[0], u), v);
+                        float y = lerp(lerp(bl[1], br[1], u), lerp(tl[1], tr[1], u), v);
+                        float z = lerp(lerp(bl[2], br[2], u), lerp(tl[2], tr[2], u), v);
+                        float[] p = project(x, y, z, cx, cy, scale);
+                        if (k == 0) win.moveTo(p[0], p[1]); else win.lineTo(p[0], p[1]);
+                    }
+                    win.close();
+                    if (lit) {
+                        paint.setColor(f.winColor);
+                        paint.setAlpha(170 + (int) ((seed >>> 48) % 85));
+                    } else {
+                        paint.setColor(0xFF0A1735);
+                        paint.setAlpha(200);
+                    }
+                    canvas.drawPath(win, paint);
+                }
+            }
+            paint.setAlpha(255);
+        }
+
+        private float lerp(float a, float b, float t) { return a + (b - a) * t; }
+
+        /** 降级平面剪影：3D 渲染失败时仍能看、楼层按钮照常进数据页。 */
+        private void drawFlat(Canvas canvas) {
+            int w = getWidth(), h = getHeight();
+            paint.setShader(new LinearGradient(0, 0, 0, h,
+                    new int[]{0xFF1E3A7D, NAVY_DEEP}, null, Shader.TileMode.CLAMP));
+            canvas.drawRect(0, 0, w, h, paint);
+            paint.setShader(null);
+            float bw = w * 0.42f, bx = (w - bw) / 2f, base = h * 0.88f;
+            for (int i = 0; i < 4; i++) {
+                float y1 = base - i * h * 0.17f, y0 = y1 - h * 0.17f;
+                paint.setColor(0xFF16295C);
+                canvas.drawRect(bx, y0, bx + bw, y1, paint);
+                paint.setColor(FLOOR_ACCENTS[i]);
+                paint.setTextSize(dp(14));
+                paint.setTypeface(Typeface.DEFAULT_BOLD);
+                paint.setTextAlign(Paint.Align.CENTER);
+                canvas.drawText(FLOOR_LABELS[i], w / 2f, (y0 + y1) / 2f + dp(5), paint);
+            }
+            paint.setColor(GOLD);
+            canvas.drawRect(bx - dp(4), base - h * 0.68f - dp(6), bx + bw + dp(4), base - h * 0.68f, paint);
+            paint.setColor(MUTED);
+            paint.setTextSize(dp(12));
+            canvas.drawText("3D 渲染降级为平面显示，点下方楼层按钮进入", w / 2f, h - dp(14), paint);
+            paint.setTextAlign(Paint.Align.LEFT);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent e) {
+            lastTouchAt = System.currentTimeMillis();
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    downX = lastX = e.getX(); downY = lastY = e.getY();
+                    downAt = System.currentTimeMillis();
+                    velocity = 0f;
+                    getParent().requestDisallowInterceptTouchEvent(true);
+                    return true;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    if (e.getPointerCount() == 2) pinchDist = pointerDist(e);
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (e.getPointerCount() == 2 && pinchDist > 0) {
+                        float d = pointerDist(e);
+                        zoom = Math.max(0.75f, Math.min(1.7f, zoom * d / pinchDist));
+                        pinchDist = d;
+                        invalidate();
+                    } else if (e.getPointerCount() == 1) {
+                        float dx = e.getX() - lastX;
+                        angle += dx * 0.008f;
+                        velocity = dx * 0.008f;
+                        towerAngle = angle;
+                        lastX = e.getX(); lastY = e.getY();
+                        invalidate();
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    getParent().requestDisallowInterceptTouchEvent(false);
+                    float moved = Math.abs(e.getX() - downX) + Math.abs(e.getY() - downY);
+                    if (moved < dp(14) && System.currentTimeMillis() - downAt < 450 && listener != null) {
+                        int hit = hitFloor(e.getX(), e.getY());
+                        if (hit >= 0) listener.accept(hit);
+                    }
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    getParent().requestDisallowInterceptTouchEvent(false);
+                    return true;
+            }
+            return super.onTouchEvent(e);
+        }
+
+        private float pointerDist(MotionEvent e) {
+            float dx = e.getX(0) - e.getX(1), dy = e.getY(0) - e.getY(1);
+            return (float) Math.sqrt(dx * dx + dy * dy);
+        }
+
+        private int hitFloor(float x, float y) {
+            int bestTab = -1;
+            float bestDepth = -1e9f;
+            for (float[] hp : hitPolys) {
+                if (hp[1] > bestDepth && pointInPoly(x, y, hp)) {
+                    bestDepth = hp[1];
+                    bestTab = (int) hp[0];
+                }
+            }
+            return bestTab;
+        }
+
+        private boolean pointInPoly(float x, float y, float[] hp) {
+            boolean inside = false;
+            int n = (hp.length - 2) / 2;
+            for (int i = 0, j = n - 1; i < n; j = i++) {
+                float xi = hp[2 + i * 2], yi = hp[3 + i * 2];
+                float xj = hp[2 + j * 2], yj = hp[3 + j * 2];
+                if ((yi > y) != (yj > y)
+                        && x < (xj - xi) * (y - yi) / (yj - yi) + xi) {
+                    inside = !inside;
+                }
+            }
+            return inside;
+        }
+    }
 
     /** 页眉背景：夜空、星点、月亮、总部大楼群剪影与金色亮窗。 */
     private class SkylineView extends View {
