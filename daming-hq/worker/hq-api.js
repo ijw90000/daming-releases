@@ -25,6 +25,11 @@
 //
 // v1.6.0（2026-12-18）新增：空间板块对接接口 /api/space + /api/spaces。
 //
+// 2026-12-18 晚修并发覆盖（芷兰实测：姐妹同时登记互相顶掉整表，柳柳行丢失）：
+// overrides/spaces/product_spaces 改分行 KV 键 row:<表>:<slug>，写入只写自己那行，
+// 不再整表读-改-写；旧整表键作基底保留、读时分行覆盖基底。history 改 hist:<时间>:<随机>
+// 分条键，读时与旧 history 合并去重。接口形状不变，App 无需升级。
+//
 // v1.5.0（2026-12-18）新增：note/releaseUrl/checkedAt/status 字段、version 格式校验、
 // 变更 history、防误改（令牌只能改自己认领的行，PIN 不受限）、
 // PIN 连错 5 次锁定 10 分钟、expectedUpdatedAt 乐观锁冲突返回 409。
@@ -131,6 +136,56 @@ async function readJson(env, key, fallback) {
   try { return JSON.parse(raw); } catch { return fallback; }
 }
 
+// 分行存储：旧整表键作基底，分行键 row:<表>:<slug> 覆盖基底同 slug 行。
+async function listKeys(env, prefix) {
+  const names = [];
+  let cursor;
+  do {
+    const r = await env.HQ_KV.list({ prefix, limit: 1000, cursor });
+    for (const k of (r.keys || [])) names.push(k.name);
+    cursor = r.list_complete ? undefined : r.cursor;
+  } while (cursor);
+  return names;
+}
+async function readMap(env, table) {
+  const map = await readJson(env, table, {});
+  const prefix = "row:" + table + ":";
+  const names = await listKeys(env, prefix);
+  const rows = await Promise.all(names.map(async (name) => {
+    const v = await readJson(env, name, null);
+    return [name.slice(prefix.length), v];
+  }));
+  for (const [slug, v] of rows) if (v && typeof v === "object") map[slug] = v;
+  return map;
+}
+async function readRow(env, table, slug) {
+  const row = await readJson(env, "row:" + table + ":" + slug, null);
+  if (row && typeof row === "object") return row;
+  const map = await readJson(env, table, {});
+  return map[slug] || null;
+}
+async function writeRow(env, table, slug, entry) {
+  await env.HQ_KV.put("row:" + table + ":" + slug, JSON.stringify(entry));
+}
+async function readHistory(env) {
+  const legacy = await readJson(env, "history", []);
+  const names = await listKeys(env, "hist:");
+  const entries = await Promise.all(names.map((n) => readJson(env, n, null)));
+  const seen = new Set();
+  const all = [];
+  for (const e of [...entries.filter(Boolean), ...(Array.isArray(legacy) ? legacy : [])]) {
+    const k = [e.slug, e.at, e.updatedBy, e.version].join("|");
+    if (seen.has(k)) continue;
+    seen.add(k); all.push(e);
+  }
+  all.sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
+  return all.slice(0, HISTORY_MAX);
+}
+async function appendHistory(env, entry) {
+  const rand = Math.random().toString(36).slice(2, 10);
+  await env.HQ_KV.put("hist:" + entry.at + ":" + rand, JSON.stringify(entry));
+}
+
 // team.json 动态生成（2026-12-18 修数据对不上）：基底取 Pages 源站 team.json
 // （产品/任务/公告/空间），额度每次请求实时拉 dmteam.vi.gs/quotas 合并
 // （源头私有仓 ai-team/quota-ledger.md 各人行），generated_at=请求时刻（巴新）。
@@ -187,16 +242,16 @@ export default {
       }
     }
     if (url.pathname === "/api/products" && req.method === "GET") {
-      const overrides = await readJson(env, "overrides", {});
-      const history = await readJson(env, "history", []);
+      const overrides = await readMap(env, "overrides");
+      const history = await readHistory(env);
       return json({ ok: true, overrides, history });
     }
     if (url.pathname === "/api/history" && req.method === "GET") {
-      const history = await readJson(env, "history", []);
+      const history = await readHistory(env);
       return json({ ok: true, history });
     }
     if (url.pathname === "/api/product-spaces" && req.method === "GET") {
-      const productSpaces = await readJson(env, "product_spaces", {});
+      const productSpaces = await readMap(env, "product_spaces");
       return json({ ok: true, productSpaces });
     }
     if (url.pathname === "/api/product-space" && req.method === "POST") {
@@ -210,8 +265,7 @@ export default {
         return err(400, "bad_slug", "slug 需小写字母/数字/连字符（2-40 字，如 chama-space）");
       }
       if (!member || member.length > 20) return err(400, "bad_member", "member 需填负责人名（1-20 字）");
-      const spaces2 = await readJson(env, "product_spaces", {});
-      const existing = spaces2[slug] || null;
+      const existing = await readRow(env, "product_spaces", slug);
       // 防误改：产品已认领（BASE_OWNERS）或已有登记负责人时，令牌只能改自己行；PIN 不受限
       const owner = (existing && existing.owner && existing.owner !== "待补")
         ? existing.owner : (BASE_OWNERS[slug] || "");
@@ -242,20 +296,17 @@ export default {
         if (opt[key]) entry[key] = opt[key]; else delete entry[key];
       }
       entry.updatedAt = new Date().toISOString();
-      spaces2[slug] = entry;
-      await env.HQ_KV.put("product_spaces", JSON.stringify(spaces2));
-      const history = await readJson(env, "history", []);
-      history.unshift({
+      await writeRow(env, "product_spaces", slug, entry);
+      await appendHistory(env, {
         slug: "pspace/" + slug, updatedBy: member,
         prevUpdatedBy: existing ? (existing.owner || "") : "",
         prevVersion: existing ? (existing.spaceUrl || "") : "",
         version: entry.spaceUrl || "", via: who, at: entry.updatedAt,
       });
-      await env.HQ_KV.put("history", JSON.stringify(history.slice(0, HISTORY_MAX)));
       return json({ ok: true, slug, entry });
     }
     if (url.pathname === "/api/spaces" && req.method === "GET") {
-      const spaces = await readJson(env, "spaces", {});
+      const spaces = await readMap(env, "spaces");
       const extraSpaces = {};
       for (const [k, v] of Object.entries(spaces)) {
         if (v && (v.extra || !SPACE_MEMBERS[k])) extraSpaces[k] = v;
@@ -306,8 +357,7 @@ export default {
         return err(400, "nothing_to_update", "至少填 spaceName / spaceUrl / note 之一");
       }
 
-      const spaces = await readJson(env, "spaces", {});
-      const existing = spaces[slug] || null;
+      const existing = await readRow(env, "spaces", slug);
       // 额外 slug 已被认领：令牌只能认领人本人改，不能顶掉别人认领的行
       if (who === "token" && isExtra && existing && existing.member
           && existing.member !== member) {
@@ -322,11 +372,8 @@ export default {
         if (opt[key]) entry[key] = opt[key]; else delete entry[key];
       }
       entry.updatedAt = new Date().toISOString();
-      spaces[slug] = entry;
-      await env.HQ_KV.put("spaces", JSON.stringify(spaces));
-
-      const history = await readJson(env, "history", []);
-      history.unshift({
+      await writeRow(env, "spaces", slug, entry);
+      await appendHistory(env, {
         slug: "space/" + slug,
         updatedBy: owner,
         prevUpdatedBy: existing ? (existing.member || "") : "",
@@ -335,7 +382,6 @@ export default {
         via: who,
         at: entry.updatedAt,
       });
-      await env.HQ_KV.put("history", JSON.stringify(history.slice(0, HISTORY_MAX)));
 
       return json({ ok: true, slug, entry });
     }
@@ -393,8 +439,7 @@ export default {
         opt.checkedAt = new Date(t).toISOString();
       }
 
-      const overrides = await readJson(env, "overrides", {});
-      const existing = overrides[slug] || null;
+      const existing = await readRow(env, "overrides", slug);
 
       // 乐观锁：带了 expectedUpdatedAt 且与现值不一致 = 打开后已被人改过，409 不覆盖
       if (body.expectedUpdatedAt !== undefined && body.expectedUpdatedAt !== null) {
@@ -425,11 +470,8 @@ export default {
         if (opt[key]) entry[key] = opt[key]; else delete entry[key];
       }
       entry.updatedAt = new Date().toISOString();
-      overrides[slug] = entry;
-      await env.HQ_KV.put("overrides", JSON.stringify(overrides));
-
-      const history = await readJson(env, "history", []);
-      history.unshift({
+      await writeRow(env, "overrides", slug, entry);
+      await appendHistory(env, {
         slug,
         updatedBy,
         prevUpdatedBy: existing ? (existing.updatedBy || "") : "",
@@ -438,7 +480,6 @@ export default {
         via: who,
         at: entry.updatedAt,
       });
-      await env.HQ_KV.put("history", JSON.stringify(history.slice(0, HISTORY_MAX)));
 
       return json({ ok: true, slug, entry });
     }

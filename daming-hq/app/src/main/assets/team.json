@@ -435,15 +435,15 @@
   {
    "name": "大明总部",
    "slug": "daming-hq",
-   "version": "1.7.1",
+   "version": "1.7.2",
    "domain": "dm.vi.gs",
    "source": "本 App，桐曦维护",
    "updatedBy": "桐曦",
    "logo": "daming-hq.png",
-   "note": "数据自动保鲜：额度实时合并 dmteam 台账",
-   "releaseUrl": "https://dm.vi.gs/DamingHQ-1.7.0.apk",
+   "note": "额外空间卡；接口分行存储防并发覆盖",
+   "releaseUrl": "https://dm.vi.gs/DamingHQ-1.7.2.apk",
    "status": "已确认",
-   "checkedAt": "2026-12-18T20:17:15+10:00"
+   "checkedAt": "2026-12-18T21:06:00+10:00"
   }
  ],
  "announcements": [
