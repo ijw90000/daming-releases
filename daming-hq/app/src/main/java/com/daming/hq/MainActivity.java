@@ -74,7 +74,7 @@ public class MainActivity extends Activity {
     private static final String API_SPACES_URL = "https://dm.vi.gs/api/spaces";
     // 发版时与 app/build.gradle 的 versionCode/versionName 同步改
     private static final int APP_VERSION_CODE = 8;
-    private static final String APP_VERSION_NAME = "1.6.0";
+    private static final String APP_VERSION_NAME = "1.6.1";
     private static final String PREV_APK_URL = "https://dm.vi.gs/DamingHQ-1.5.0.apk";
     private static final String PREFS = "hq";
     private static final long STALE_MS = 24L * 60 * 60 * 1000;
@@ -2263,6 +2263,17 @@ public class MainActivity extends Activity {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
         SkylineView(Context c) { super(c); }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            // 背景层不参与撑高：页眉 WRAP_CONTENT 时默认 View 测量会按 AT_MOST 上限
+            // 把高度撑满整屏（v1.6.0 真机 bug：统计卡/内容/导航被顶出屏幕）。
+            // 高度只跟随父容器 EXACTLY 规格，其余报 0，由 inner 内容决定页眉高度。
+            int w = getDefaultSize(getSuggestedMinimumWidth(), widthMeasureSpec);
+            int h = MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY
+                    ? MeasureSpec.getSize(heightMeasureSpec) : 0;
+            setMeasuredDimension(w, h);
+        }
 
         @Override
         protected void onDraw(Canvas canvas) {
