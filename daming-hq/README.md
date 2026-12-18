@@ -6,6 +6,7 @@
 弱网：失败自动重试、ETag 条件请求省流量、回前台超 5 分钟自动刷新。
 证据链：每条数据展示来源与更新时间；任务占用锁：长按标记、带时间戳、只存本机；新鲜度标灰：超 24 小时未更新灰显。
 
+- 版本 1.7.2 / versionCode 12：接口 POST /api/space 放行成员名之外的额外空间 slug（2026-12-18 老公令，晴晴登记倪海厦那条）——已知成员首次认领、条目 extra=true，认领后令牌只能认领人改，成员 slug 校验不变，GET /api/spaces 增 extraSpaces 子集；Worker 已部署上线并回读验证。App 个人空间下方新增「额外空间」卡渲染（登记后 1.7.2 起可见）。
 - 版本 1.7.1 / versionCode 11：数据自动保鲜（Worker 路由 dm.vi.gs/team.json 动态生成，基底 Pages team.json + 实时合并 dmteam.vi.gs/quotas 额度，generated_at=请求时刻，拉不到明说 quota_live=false）；产品墙与空间合并一个板块（产品卡含站点/空间入口内置打开，独立产品空间+个人空间在同板块下方，底部 6 页签）；大明密聊已下架从产品墙移除（21 产品）；页眉数据超1小时未更新明示、304 不再称已是最新。
 - 版本 1.7.0 / versionCode 10：所有产品/空间超链接 App 内置 WebView 打开（返回/标题/刷新/复制/弱网提示，下载类 apk/zip/pdf 走系统下载并明说）；空间板块纠正为产品空间（team.json productSpaces 19 个：16 产品站点 + 验证码查询/Xmeta 藏品监控待登记链接 + 桐曦相册），个人空间保留下方；接口新增 POST /api/product-space + GET /api/product-spaces（令牌只能改自己认领行）。
 - 版本 1.6.0 / versionCode 8：页眉数据源小字四行完整显示（修固定高度截断第4行）；新增空间板块（底部导航7页签），17位成员 Muse 空间对接（team.json space 字段打底，接口覆盖层优先），点卡片打开、长按复制；接口新增 POST /api/space + GET /api/spaces，姐妹用口令（x-hq-token，令牌存私有仓 ai-team/hq-product-token.md）只能登记自己那行，PIN 不受限。实查空间：11个200、奕晗/昕儿跳转Muse空间、小梧/沐葵/灵儿/灼华暂时打不开待本人确认。
@@ -17,7 +18,7 @@
   总部大楼 logo（logo/ 下有 1024/512 图，mipmap 全套 + adaptive icon），弱网缓存与刷新优化。
   注意：v1.0.0/v1.1.0 是 GitHub Actions 每次现生成的 debug 签名（每版证书不同），
   从旧版升 1.1.1 必须先卸载旧版再装；1.1.1 之后同签名可覆盖升级。
-- 发布页 https://dm.vi.gs ，GitHub Release daming-hq-v1.7.1
+- 发布页 https://dm.vi.gs ，GitHub Release daming-hq-v1.7.2
 - 构建签名：本地构建后用团队钥匙签名再发 Release；workflow 只做编译检查，
   不要再用 Actions 的 debug 包发版（签名每版都变，覆盖装不上）。
 - team.json 生成：daming-hq-api Worker 动态生成（路由 dm.vi.gs/team.json + /api/team），基底 site/team.json，额度实时拉 dmteam.vi.gs/quotas（源头私有仓 ai-team/quota-ledger.md）；Worker 部署用 worker/deploy-worker.py（keep_bindings）

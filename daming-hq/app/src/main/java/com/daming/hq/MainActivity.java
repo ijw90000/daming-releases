@@ -81,8 +81,8 @@ public class MainActivity extends Activity {
     private static final String API_SPACES_URL = "https://dm.vi.gs/api/spaces";
     private static final String API_PSPACES_URL = "https://dm.vi.gs/api/product-spaces";
     // 发版时与 app/build.gradle 的 versionCode/versionName 同步改
-    private static final int APP_VERSION_CODE = 11;
-    private static final String APP_VERSION_NAME = "1.7.1";
+    private static final int APP_VERSION_CODE = 12;
+    private static final String APP_VERSION_NAME = "1.7.2";
     private static final String PREV_APK_URL = "https://dm.vi.gs/DamingHQ-1.7.0.apk";
     private static final String PREFS = "hq";
     private static final long STALE_MS = 24L * 60 * 60 * 1000;
@@ -1695,7 +1695,60 @@ addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队�
                 card.setOnLongClickListener(v -> { copyLink(url); return true; });
             }
         }
-        addText("长按卡片复制空间链接。链接打不开或已更换的，请本人用口令重新登记，App 自动更新。");
+        // 额外空间（成员名之外的 slug，如倪海厦，2026-12-18 老公令接口放行）：
+        // 接口 spaces 里不在成员 slug 名单内的条目，认领人 member 显示在卡上。
+        java.util.Set<String> memberSlugs = new java.util.HashSet<>();
+        for (int i = 0; i < members.length(); i++) {
+            JSONObject m = members.optJSONObject(i);
+            if (m != null) memberSlugs.add(spaceSlug(m.optString("name", "")));
+        }
+        java.util.List<JSONObject> extras = new ArrayList<>();
+        java.util.Iterator<String> skeys = spaces.keys();
+        while (skeys.hasNext()) {
+            String slug = skeys.next();
+            if (memberSlugs.contains(slug)) continue;
+            JSONObject e = spaces.optJSONObject(slug);
+            if (e != null) extras.add(e);
+        }
+        if (!extras.isEmpty()) {
+            addSection("额外空间", "共 " + extras.size() + " 个 · 成员名之外的空间 · 点卡片打开");
+            for (JSONObject e : extras) {
+                String spaceName = e.optString("spaceName", e.optString("slug", "额外空间"));
+                String url = e.optString("spaceUrl", "");
+                String owner = e.optString("member", "待补");
+                LinearLayout card = glassCard(url.isEmpty());
+                LinearLayout top = hRow();
+                top.setGravity(Gravity.CENTER_VERTICAL);
+                top.addView(productTile(spaceName));
+                LinearLayout col = vCol();
+                LinearLayout nameRow = hRow();
+                nameRow.setGravity(Gravity.CENTER_VERTICAL);
+                nameRow.addView(text(spaceName, 17, INK, true));
+                TextView bp = pill("接口已登记", 0xFF9BE8C3, 0xFF0A1128);
+                LinearLayout.LayoutParams bpLp = wrap();
+                bpLp.setMargins(dp(8), 0, 0, 0);
+                bp.setLayoutParams(bpLp);
+                nameRow.addView(bp);
+                col.addView(nameRow);
+                col.addView(text("认领人：" + owner + " · slug：" + e.optString("slug", ""),
+                        12.5f, MUTED, false));
+                top.addView(col);
+                card.addView(top);
+                card.addView(detail(url.isEmpty() ? "空间链接未登记，等认领人用口令对接"
+                        : "🌐 " + url.replace("https://", "")));
+                if (!e.optString("note").isEmpty()) card.addView(detail(e.optString("note")));
+                if (!e.optString("updatedAt").isEmpty()) {
+                    card.addView(detail("登记更新：" + fmtTime(e.optString("updatedAt"))));
+                }
+                addAnimated(card);
+                if (!url.isEmpty()) {
+                    card.setOnClickListener(v -> openUrl(url, spaceName));
+                    card.setOnLongClickListener(v -> { copyLink(url); return true; });
+                }
+            }
+        }
+        addText("长按卡片复制空间链接。链接打不开或已更换的，请本人用口令重新登记，App 自动更新。"
+                + "成员名之外的额外空间也用同一接口登记（slug 自取、member 填认领人），登记后显示在上方额外空间。");
     }
 
     private void renderQuota() {

@@ -12,9 +12,16 @@
 //                             {slug, member, spaceName?, product?, spaceUrl?, note?}
 //                             产品已认领时令牌只能改自己认领行，PIN 不受限
 // GET  /api/spaces            公开只读，返回个人空间登记覆盖层 spaces
+//                             + extraSpaces（成员名之外的额外空间子集）
 // POST /api/space             姐妹用口令（x-hq-token）登记/更新自己空间
 //                             {slug, member, spaceName?, spaceUrl?, note?}
-//                             令牌只能改自己那行（member 必须与 slug 对应成员相同），PIN 不受限
+//                             成员 slug：member 必须与 slug 对应成员相同。
+//                             额外 slug（成员名之外，如倪海厦）：已知成员首次认领，
+//                             条目记 extra=true + member=认领人，之后令牌只能
+//                             认领人本人改；PIN 不受限。
+//
+// 2026-12-18 老公令：允许成员名之外的空间 slug（晴晴登记倪海厦那条），
+// 其余人各自注册自己号上全部空间并报回读行。
 //
 // v1.6.0（2026-12-18）新增：空间板块对接接口 /api/space + /api/spaces。
 //
@@ -249,7 +256,11 @@ export default {
     }
     if (url.pathname === "/api/spaces" && req.method === "GET") {
       const spaces = await readJson(env, "spaces", {});
-      return json({ ok: true, spaces });
+      const extraSpaces = {};
+      for (const [k, v] of Object.entries(spaces)) {
+        if (v && (v.extra || !SPACE_MEMBERS[k])) extraSpaces[k] = v;
+      }
+      return json({ ok: true, spaces, extraSpaces });
     }
     if (url.pathname === "/api/space" && req.method === "POST") {
       const auth = await authed(req, env);
@@ -259,16 +270,25 @@ export default {
 
       const slug = String(body.slug || "").trim().toLowerCase();
       const member = String(body.member || "").trim();
-      const owner = SPACE_MEMBERS[slug] || "";
-      if (!owner) return err(400, "unknown_slug",
-        `unknown slug：${slug || "（空）"}（可用：${Object.keys(SPACE_MEMBERS).join("/")}）`);
-      if (!member || member.length > 20) return err(400, "bad_member", "member 需填成员名（1-20 字）");
-      // 防误改：令牌只能登记自己那行；PIN（老公）不受限
-      if (who === "token" && member !== owner) {
-        return err(403, "owner_mismatch",
-          `slug「${slug}」对应成员是「${owner}」，令牌登记的 member 必须填「${owner}」，不能改别人空间`,
-          { owner });
+      if (!/^[a-z0-9][a-z0-9-]{1,39}$/.test(slug)) {
+        return err(400, "bad_slug", "slug 需小写字母/数字/连字符（2-40 字，如 nihaixia）");
       }
+      if (!member || member.length > 20) return err(400, "bad_member", "member 需填成员名（1-20 字）");
+      const memberOwner = SPACE_MEMBERS[slug] || "";
+      const isExtra = !memberOwner;
+      // 额外 slug 也只能由已知成员认领/登记，防乱填名字占位；PIN 不受限
+      if (who === "token" && !Object.values(SPACE_MEMBERS).includes(member)) {
+        return err(400, "unknown_member",
+          `member「${member}」不在成员名单（${Object.values(SPACE_MEMBERS).join("/")}），额外空间请填认领的成员名`);
+      }
+      // 防误改：成员 slug 令牌只能登记自己那行；PIN（老公）不受限。
+      // 额外 slug 的认领人校验在读到 existing 后做（首次认领不限已知成员）。
+      if (who === "token" && memberOwner && member !== memberOwner) {
+        return err(403, "owner_mismatch",
+          `slug「${slug}」对应成员是「${memberOwner}」，令牌登记的 member 必须填「${memberOwner}」，不能改别人空间`,
+          { owner: memberOwner });
+      }
+      const owner = memberOwner || member;
       const opt = {};
       for (const key of ["spaceName", "spaceUrl", "note"]) {
         if (body[key] !== undefined && body[key] !== null) opt[key] = String(body[key]).trim();
@@ -288,7 +308,16 @@ export default {
 
       const spaces = await readJson(env, "spaces", {});
       const existing = spaces[slug] || null;
-      const entry = Object.assign({}, existing || {}, { slug, member: owner, via: who });
+      // 额外 slug 已被认领：令牌只能认领人本人改，不能顶掉别人认领的行
+      if (who === "token" && isExtra && existing && existing.member
+          && existing.member !== member) {
+        return err(403, "owner_mismatch",
+          `额外空间「${slug}」已由「${existing.member}」认领，令牌登记的 member 必须填「${existing.member}」，不能改别人认领的空间`,
+          { owner: existing.member });
+      }
+      const entry = Object.assign({}, existing || {},
+        { slug, member: owner, via: who });
+      if (isExtra) entry.extra = true; else delete entry.extra;
       for (const key of Object.keys(opt)) {
         if (opt[key]) entry[key] = opt[key]; else delete entry[key];
       }
