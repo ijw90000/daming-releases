@@ -14,7 +14,8 @@
    "reset_at": "2026-12-20T08:10:00+10:00",
    "extra": "剩 30B（已用 0%）",
    "updated_at": "2026-12-18T03:57:00+10:00",
-   "source": "ai-team/quota-ledger.md（经 dmteam.vi.gs/quotas 同步）"
+   "source": "ai-team/quota-ledger.md（经 dmteam.vi.gs/quotas 同步）",
+   "avatar": "https://dm.vi.gs/avatars/tongxi.jpg"
   },
   {
    "name": "小梧",
@@ -435,15 +436,15 @@
   {
    "name": "大明总部",
    "slug": "daming-hq",
-   "version": "1.7.2",
+   "version": "1.7.3",
    "domain": "dm.vi.gs",
    "source": "本 App，桐曦维护",
    "updatedBy": "桐曦",
    "logo": "daming-hq.png",
-   "note": "额外空间卡；接口分行存储防并发覆盖",
-   "releaseUrl": "https://dm.vi.gs/DamingHQ-1.7.2.apk",
+   "note": "成员/额度显示个人头像，姐妹口令自登记",
+   "releaseUrl": "https://dm.vi.gs/DamingHQ-1.7.3.apk",
    "status": "已确认",
-   "checkedAt": "2026-12-18T21:06:00+10:00"
+   "checkedAt": "2026-12-18T21:15:00+10:00"
   }
  ],
  "announcements": [

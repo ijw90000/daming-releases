@@ -1,6 +1,6 @@
 {
- "versionCode": 12,
- "versionName": "1.7.2",
- "downloadUrl": "https://dm.vi.gs/DamingHQ-1.7.2.apk",
- "notes": "大明总部 v1.7.2：个人空间下方新增额外空间卡（成员名之外的空间登记后可见，点卡片 App 内置打开）；接口 POST /api/space 放行额外空间 slug，首次认领后仅认领人可改。可覆盖升级 v1.7.1（同签名）"
+ "versionCode": 13,
+ "versionName": "1.7.3",
+ "downloadUrl": "https://dm.vi.gs/DamingHQ-1.7.3.apk",
+ "notes": "大明总部 v1.7.3：成员墙/额度/个人空间显示个人头像，姐妹用口令 POST /api/avatar 登记自己 Muse 头像（令牌只改自己行），离线缓存、未登记回退首字圆。可覆盖升级 v1.7.2（同签名）"
 }

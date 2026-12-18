@@ -6,7 +6,9 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Outline;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
@@ -21,6 +23,7 @@ import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.ViewOutlineProvider;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -43,6 +46,10 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
@@ -59,7 +66,7 @@ import java.util.Set;
 import java.util.TimeZone;
 
 /**
- * 大明总部 1.6.0 — 页眉小字完整显示、新增空间板块（姐妹口令自登记对接）；1.5.0 — 产品墙搜索/筛选/收藏/待补汇总、详情更新说明/核对状态/变更历史/复制链接、
+ * 大明总部 1.7.3 — 成员/额度/个人空间显示个人头像（姐妹口令 POST /api/avatar 登记自己 Muse 头像，离线缓存、未登记回退首字圆）；1.6.0 — 页眉小字完整显示、新增空间板块（姐妹口令自登记对接）；1.5.0 — 产品墙搜索/筛选/收藏/待补汇总、详情更新说明/核对状态/变更历史/复制链接、
  * 编辑带乐观锁防覆盖；1.4.0 产品墙 logo + 点开详情（最新版本/最后更新人）+ 老公编辑名字同步数据层； 原生单 Activity，3D 立体虚拟总部大楼首页（Canvas 真 3D 投影，
  * 可拖动旋转/双指缩放，楼层对应成员/任务/产品/额度，点楼层进入；失败自动降级平面），
  * 深蓝+金主题。无第三方库，本地渲染不依赖外网，弱网/低端机可用。
@@ -81,9 +88,9 @@ public class MainActivity extends Activity {
     private static final String API_SPACES_URL = "https://dm.vi.gs/api/spaces";
     private static final String API_PSPACES_URL = "https://dm.vi.gs/api/product-spaces";
     // 发版时与 app/build.gradle 的 versionCode/versionName 同步改
-    private static final int APP_VERSION_CODE = 12;
-    private static final String APP_VERSION_NAME = "1.7.2";
-    private static final String PREV_APK_URL = "https://dm.vi.gs/DamingHQ-1.7.0.apk";
+    private static final int APP_VERSION_CODE = 13;
+    private static final String APP_VERSION_NAME = "1.7.3";
+    private static final String PREV_APK_URL = "https://dm.vi.gs/DamingHQ-1.7.2.apk";
     private static final String PREFS = "hq";
     private static final long STALE_MS = 24L * 60 * 60 * 1000;
     private static final long UNCONFIRMED_MS = 7L * 24 * 60 * 60 * 1000; // 超 7 天未确认提示
@@ -140,6 +147,8 @@ public class MainActivity extends Activity {
     private final List<TextView> chipViews = new ArrayList<>();
     private final List<String> chipKeys = new ArrayList<>();
     private final Set<String> logoCache = new HashSet<>(); // 已确认有打包 logo 的 slug
+    private final java.util.Map<String, Bitmap> avatarMemCache = new java.util.HashMap<>(); // 头像内存缓存 url->图
+    private final Set<String> avatarLoading = new HashSet<>(); // 正在下载的头像 url，防重复请求
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -632,7 +641,12 @@ addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队�
     private void renderMembers() {
         JSONArray members = team.optJSONArray("members");
         if (members == null || members.length() == 0) { addText("暂无成员数据（等数据拉取成功后自动显示）"); return; }
-        addSection("成员墙", "共 " + members.length() + " 位 · 点卡片进各自空间");
+        int avatarCount = 0;
+        for (int i = 0; i < members.length(); i++) {
+            JSONObject mm = members.optJSONObject(i);
+            if (mm != null && !effAvatarUrl(mm).isEmpty()) avatarCount++;
+        }
+        addSection("成员墙", "共 " + members.length() + " 位 · 头像已登记 " + avatarCount + " 位 · 点卡片进各自空间");
         for (int i = 0; i < members.length(); i++) {
             JSONObject m = members.optJSONObject(i);
             if (m == null) continue;
@@ -641,7 +655,7 @@ addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队�
             LinearLayout card = glassCard(stale);
 
             LinearLayout top = hRow();
-            top.addView(avatar(name));
+            top.addView(memberAvatar(m));
             LinearLayout nameCol = vCol();
             LinearLayout nameRow = hRow();
             nameRow.addView(text(name, 18, INK, true));
@@ -1470,6 +1484,122 @@ addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队�
         return m.optString("space", "");
     }
 
+    /** 头像链接有效值（v1.7.3）：接口登记 avatarUrl 优先，其次 team.json 成员行 avatar。 */
+    private String effAvatarUrl(JSONObject m) {
+        JSONObject ov = spaces.optJSONObject(spaceSlug(m.optString("name", "")));
+        if (ov != null && !ov.optString("avatarUrl", "").isEmpty()) return ov.optString("avatarUrl");
+        return m.optString("avatar", "");
+    }
+
+    /** 成员头像：登记了头像图显示圆形图（离线缓存），没登记/加载失败回退首字圆，不空白。 */
+    private View memberAvatar(JSONObject m) {
+        String name = m.optString("name", "—");
+        String url = effAvatarUrl(m);
+        FrameLayout box = new FrameLayout(this);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(50), dp(50));
+        lp.setMargins(0, 0, dp(14), 0);
+        box.setLayoutParams(lp);
+        TextView letter = avatar(name);
+        letter.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        box.addView(letter);
+        if (url.startsWith("https://")) {
+            ImageView iv = new ImageView(this);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            iv.setLayoutParams(new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            iv.setOutlineProvider(new ViewOutlineProvider() {
+                @Override public void getOutline(View view, Outline outline) {
+                    outline.setOval(0, 0, view.getWidth(), view.getHeight());
+                }
+            });
+            iv.setClipToOutline(true);
+            iv.setElevation(dp(4));
+            iv.setTag(url);
+            box.addView(iv);
+            loadAvatar(url, iv);
+        }
+        return box;
+    }
+
+    /** 头像加载：内存缓存 → 磁盘缓存（cacheDir/avatars，离线可用）→ 下载后落盘。失败保留首字圆。 */
+    private void loadAvatar(final String url, final ImageView iv) {
+        synchronized (avatarMemCache) {
+            Bitmap hit = avatarMemCache.get(url);
+            if (hit != null) { iv.setImageBitmap(hit); return; }
+            if (avatarLoading.contains(url)) return;
+            avatarLoading.add(url);
+        }
+        new Thread(() -> {
+            Bitmap bmp = null;
+            try {
+                File dir = new File(getCacheDir(), "avatars");
+                if (!dir.exists()) dir.mkdirs();
+                File f = new File(dir, Integer.toHexString(url.hashCode()) + ".img");
+                byte[] data = null;
+                if (f.exists() && f.length() > 0) {
+                    try (InputStream in = new FileInputStream(f)) { data = readBytes(in, 2 * 1024 * 1024); }
+                }
+                if (data == null || data.length == 0) {
+                    HttpURLConnection conn = null;
+                    try {
+                        conn = (HttpURLConnection) new URL(url).openConnection();
+                        conn.setConnectTimeout(10000);
+                        conn.setReadTimeout(15000);
+                        conn.setRequestProperty("User-Agent", "DamingHQ/" + APP_VERSION_NAME);
+                        if (conn.getResponseCode() == 200) {
+                            data = readBytes(conn.getInputStream(), 2 * 1024 * 1024);
+                            if (data.length > 0) {
+                                try (FileOutputStream out = new FileOutputStream(f)) { out.write(data); }
+                            }
+                        }
+                    } finally {
+                        if (conn != null) conn.disconnect();
+                    }
+                }
+                if (data != null && data.length > 0) bmp = decodeSampled(data, dp(100));
+            } catch (Exception ignored) {
+                // 头像拉不到不打扰：首字圆兜底，下次打开再试
+            }
+            final Bitmap result = bmp;
+            synchronized (avatarMemCache) {
+                avatarLoading.remove(url);
+                if (result != null) avatarMemCache.put(url, result);
+            }
+            if (result != null) {
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed() && url.equals(iv.getTag())) {
+                        iv.setImageBitmap(result);
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private static byte[] readBytes(InputStream in, int max) throws Exception {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = in.read(buf)) > 0) {
+            bos.write(buf, 0, n);
+            if (bos.size() > max) break;
+        }
+        return bos.toByteArray();
+    }
+
+    /** 头像降采样解码（目标边长约 targetPx），防大图吃内存。 */
+    private static Bitmap decodeSampled(byte[] data, int targetPx) {
+        BitmapFactory.Options bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(data, 0, data.length, bounds);
+        int sample = 1;
+        while (bounds.outWidth / (sample * 2) >= targetPx
+                && bounds.outHeight / (sample * 2) >= targetPx) sample *= 2;
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inSampleSize = sample;
+        return BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+    }
+
     /** 拉空间登记覆盖层（姐妹用口令自登记），失败保留缓存并明示，可重试。 */
     private void fetchSpaces() {
         new Thread(() -> {
@@ -1664,7 +1794,7 @@ addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队�
             LinearLayout card = glassCard(url.isEmpty());
             LinearLayout top = hRow();
             top.setGravity(Gravity.CENTER_VERTICAL);
-            top.addView(avatar(name));
+            top.addView(memberAvatar(m));
             LinearLayout col = vCol();
             LinearLayout nameRow = hRow();
             nameRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -1765,7 +1895,7 @@ addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队�
                 addAnimated(card);
             }
         }
-        addSection("额度", "按重置时间排序，近的在前");
+        addSection("额度", "按重置时间排序，近的在前 · 头像姐妹用口令 POST /api/avatar 自登记");
         JSONArray members = team.optJSONArray("members");
         if (members == null) return;
         List<JSONObject> rows = new ArrayList<>();
@@ -1781,7 +1911,7 @@ addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队�
             LinearLayout card = glassCard(stale);
             LinearLayout top = hRow();
             top.setGravity(Gravity.CENTER_VERTICAL);
-            top.addView(avatar(m.optString("name", "—")));
+            top.addView(memberAvatar(m));
             LinearLayout col = vCol();
             LinearLayout nameRow = hRow();
             nameRow.setGravity(Gravity.CENTER_VERTICAL);

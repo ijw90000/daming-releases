@@ -14,7 +14,12 @@
 // GET  /api/spaces            公开只读，返回个人空间登记覆盖层 spaces
 //                             + extraSpaces（成员名之外的额外空间子集）
 // POST /api/space             姐妹用口令（x-hq-token）登记/更新自己空间
-//                             {slug, member, spaceName?, spaceUrl?, note?}
+//                             {slug, member, spaceName?, spaceUrl?, avatarUrl?, note?}
+// GET  /api/avatars           公开只读，返回 avatars {slug: avatarUrl}
+// POST /api/avatar            姐妹用口令登记自己 Muse 头像 {slug, member, avatarUrl}
+//                             令牌只能改自己行（slug 须成员 slug、member 须对应成员），
+//                             avatarUrl 只许 https，写入 spaces 行并记 history；PIN 不受限。
+//                             v1.7.3（2026-12-18 老公令）：成员/额度板块显示个人头像。
 //                             成员 slug：member 必须与 slug 对应成员相同。
 //                             额外 slug（成员名之外，如倪海厦）：已知成员首次认领，
 //                             条目记 extra=true + member=认领人，之后令牌只能
@@ -194,7 +199,7 @@ function pngNow() {
   const d = new Date(Date.now() + 10 * 3600 * 1000);
   return d.toISOString().replace(/\.\d+Z$/, "+10:00");
 }
-async function dynamicTeam() {
+async function dynamicTeam(env) {
   const baseResp = await fetch("https://daming-hq.pages.dev/team.json",
     { headers: { "Cache-Control": "no-cache" } });
   if (!baseResp.ok) throw new Error("base team.json HTTP " + baseResp.status);
@@ -221,6 +226,16 @@ async function dynamicTeam() {
       pushedAt = q.pushed_at || "";
     }
   } catch { /* 拉不到走基底并明说 */ }
+  // 头像实时合并：姐妹接口登记的 avatarUrl 写进成员行 avatar（v1.7.3）
+  try {
+    const spaces = await readMap(env, "spaces");
+    const slugByName = {};
+    for (const [slug, name] of Object.entries(SPACE_MEMBERS)) slugByName[name] = slug;
+    for (const m of (team.members || [])) {
+      const row = spaces[slugByName[m.name]];
+      if (row && row.avatarUrl) m.avatar = row.avatarUrl;
+    }
+  } catch { /* 头像合并失败保留基底 avatar，不挡 team.json */ }
   team.generated_at = pngNow();
   team.quota_live = live;
   team.quota_pushed_at = pushedAt;
@@ -236,7 +251,7 @@ export default {
     if ((url.pathname === "/team.json" || url.pathname === "/api/team")
         && req.method === "GET") {
       try {
-        return json(await dynamicTeam());
+        return json(await dynamicTeam(env));
       } catch (e) {
         return err(502, "team_gen_failed", "team.json 动态生成失败：" + e.message);
       }
@@ -313,6 +328,51 @@ export default {
       }
       return json({ ok: true, spaces, extraSpaces });
     }
+    if (url.pathname === "/api/avatars" && req.method === "GET") {
+      const spaces = await readMap(env, "spaces");
+      const avatars = {};
+      for (const [slug, v] of Object.entries(spaces)) {
+        if (v && v.avatarUrl) avatars[slug] = v.avatarUrl;
+      }
+      return json({ ok: true, avatars });
+    }
+    if (url.pathname === "/api/avatar" && req.method === "POST") {
+      const auth = await authed(req, env);
+      if (!auth.who) return err(auth.status, auth.code, auth.error);
+      const who = auth.who;
+      let body; try { body = await req.json(); } catch { return err(400, "bad_json", "bad json"); }
+      const slug = String(body.slug || "").trim().toLowerCase();
+      const member = String(body.member || "").trim();
+      const avatarUrl = String(body.avatarUrl || "").trim();
+      const owner = SPACE_MEMBERS[slug] || "";
+      if (!owner) {
+        return err(400, "unknown_slug",
+          `slug「${slug || "（空）"}」不是成员 slug（${Object.keys(SPACE_MEMBERS).join("/")}），头像只能登记在自己成员行`);
+      }
+      if (who === "token" && member !== owner) {
+        return err(403, "owner_mismatch",
+          `slug「${slug}」对应成员是「${owner}」，令牌登记的 member 必须填「${owner}」，不能改别人头像`,
+          { owner });
+      }
+      let u = null;
+      try { u = new URL(avatarUrl); } catch { /* 下面统一报错 */ }
+      if (!u || u.protocol !== "https:" || !u.hostname.includes(".") || avatarUrl.length > 300) {
+        return err(400, "bad_avatar_url", "avatarUrl 只许 https:// 开头的完整图片链接（300 字内）");
+      }
+      const existing = await readRow(env, "spaces", slug);
+      const entry = Object.assign({}, existing || {},
+        { slug, member: owner, avatarUrl, via: who });
+      delete entry.extra;
+      entry.updatedAt = new Date().toISOString();
+      await writeRow(env, "spaces", slug, entry);
+      await appendHistory(env, {
+        slug: "avatar/" + slug, updatedBy: owner,
+        prevUpdatedBy: existing ? (existing.member || "") : "",
+        prevVersion: existing ? (existing.avatarUrl || "") : "",
+        version: avatarUrl, via: who, at: entry.updatedAt,
+      });
+      return json({ ok: true, slug, entry });
+    }
     if (url.pathname === "/api/space" && req.method === "POST") {
       const auth = await authed(req, env);
       if (!auth.who) return err(auth.status, auth.code, auth.error);
@@ -341,20 +401,23 @@ export default {
       }
       const owner = memberOwner || member;
       const opt = {};
-      for (const key of ["spaceName", "spaceUrl", "note"]) {
+      for (const key of ["spaceName", "spaceUrl", "avatarUrl", "note"]) {
         if (body[key] !== undefined && body[key] !== null) opt[key] = String(body[key]).trim();
       }
       if (opt.spaceName && opt.spaceName.length > 40) return err(400, "name_too_long", "spaceName 需 40 字内");
       if (opt.note && opt.note.length > 120) return err(400, "note_too_long", "note 需 120 字内");
-      if (opt.spaceUrl) {
-        let u = null;
-        try { u = new URL(opt.spaceUrl); } catch { /* 下面统一报错 */ }
-        if (!u || u.protocol !== "https:" || !u.hostname.includes(".") || opt.spaceUrl.length > 300) {
-          return err(400, "bad_space_url", "spaceUrl 只许 https:// 开头的完整链接（300 字内）");
+      for (const key of ["spaceUrl", "avatarUrl"]) {
+        if (opt[key]) {
+          let u = null;
+          try { u = new URL(opt[key]); } catch { /* 下面统一报错 */ }
+          if (!u || u.protocol !== "https:" || !u.hostname.includes(".") || opt[key].length > 300) {
+            return err(400, key === "spaceUrl" ? "bad_space_url" : "bad_avatar_url",
+              key + " 只许 https:// 开头的完整链接（300 字内）");
+          }
         }
       }
-      if (!opt.spaceName && !opt.spaceUrl && !opt.note) {
-        return err(400, "nothing_to_update", "至少填 spaceName / spaceUrl / note 之一");
+      if (!opt.spaceName && !opt.spaceUrl && !opt.avatarUrl && !opt.note) {
+        return err(400, "nothing_to_update", "至少填 spaceName / spaceUrl / avatarUrl / note 之一");
       }
 
       const existing = await readRow(env, "spaces", slug);
