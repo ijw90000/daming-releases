@@ -1,6 +1,6 @@
 {
- "versionCode": 7,
- "versionName": "1.5.0",
- "downloadUrl": "https://dm.vi.gs/DamingHQ-1.5.0.apk",
- "notes": "大明总部 v1.5.0：产品墙搜索/筛选/收藏置顶/待补异常汇总，详情页更新说明/核对状态/确认时间/变更历史/一键复制链接，编辑防覆盖（已被人更新会明说）；接口新增变更记录与防误改。可覆盖升级 v1.4.0（同签名）"
+ "versionCode": 8,
+ "versionName": "1.6.0",
+ "downloadUrl": "https://dm.vi.gs/DamingHQ-1.6.0.apk",
+ "notes": "大明总部 v1.6.0：页眉数据源小字四行完整显示（修截断）；新增空间板块，17位成员空间对接，点卡片打开，姐妹用口令接口自登记。可覆盖升级 v1.5.0（同签名）"
 }

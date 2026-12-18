@@ -52,7 +52,7 @@ import java.util.Set;
 import java.util.TimeZone;
 
 /**
- * 大明总部 1.5.0 — 产品墙搜索/筛选/收藏/待补汇总、详情更新说明/核对状态/变更历史/复制链接、
+ * 大明总部 1.6.0 — 页眉小字完整显示、新增空间板块（姐妹口令自登记对接）；1.5.0 — 产品墙搜索/筛选/收藏/待补汇总、详情更新说明/核对状态/变更历史/复制链接、
  * 编辑带乐观锁防覆盖；1.4.0 产品墙 logo + 点开详情（最新版本/最后更新人）+ 老公编辑名字同步数据层； 原生单 Activity，3D 立体虚拟总部大楼首页（Canvas 真 3D 投影，
  * 可拖动旋转/双指缩放，楼层对应成员/任务/产品/额度，点楼层进入；失败自动降级平面），
  * 深蓝+金主题。无第三方库，本地渲染不依赖外网，弱网/低端机可用。
@@ -71,10 +71,11 @@ public class MainActivity extends Activity {
     private static final String API_URL = "https://dm.vi.gs/api/products";
     private static final String API_POST_URL = "https://dm.vi.gs/api/product";
     private static final String API_CLAIM_URL = "https://dm.vi.gs/api/claim-pin";
+    private static final String API_SPACES_URL = "https://dm.vi.gs/api/spaces";
     // 发版时与 app/build.gradle 的 versionCode/versionName 同步改
-    private static final int APP_VERSION_CODE = 7;
-    private static final String APP_VERSION_NAME = "1.5.0";
-    private static final String PREV_APK_URL = "https://dm.vi.gs/DamingHQ-1.4.0.apk";
+    private static final int APP_VERSION_CODE = 8;
+    private static final String APP_VERSION_NAME = "1.6.0";
+    private static final String PREV_APK_URL = "https://dm.vi.gs/DamingHQ-1.5.0.apk";
     private static final String PREFS = "hq";
     private static final long STALE_MS = 24L * 60 * 60 * 1000;
     private static final long UNCONFIRMED_MS = 7L * 24 * 60 * 60 * 1000; // 超 7 天未确认提示
@@ -99,7 +100,7 @@ public class MainActivity extends Activity {
     private volatile boolean fetching;
     private volatile long lastFetchAt;
     private String fetchStatus = "";
-    private final LinearLayout[] tabBtns = new LinearLayout[6];
+    private final LinearLayout[] tabBtns = new LinearLayout[7];
     private JSONObject team;
     private String dataOrigin = "内置 team.json";
     private String updateNotice = "";
@@ -111,6 +112,9 @@ public class MainActivity extends Activity {
     private JSONArray history = new JSONArray(); // 产品变更记录（接口数据，离线用缓存）
     private String overridesOrigin = "未拉取"; // 接口数据来源标注（在线/缓存/失败）
     private boolean overridesFailed = false;
+    private JSONObject spaces = new JSONObject(); // 空间登记覆盖层（接口数据）
+    private String spacesOrigin = "未拉取";
+    private boolean spacesFailed = false;
     private boolean fetchFailed = false; // team.json 同步失败（产品页给重试按钮）
     private String detailSlug = ""; // 非空=产品详情页
     private String detailExpectedUpdatedAt = ""; // 打开详情时看到的 override updatedAt（乐观锁）
@@ -164,9 +168,12 @@ public class MainActivity extends Activity {
         try { overrides = new JSONObject(prefs().getString("overrides_cache", "{}")); } catch (Exception ignored) { }
         try { history = new JSONArray(prefs().getString("history_cache", "[]")); } catch (Exception ignored) { }
         if (overrides.length() > 0 || history.length() > 0) overridesOrigin = "本机缓存（上次接口拉取）";
+        try { spaces = new JSONObject(prefs().getString("spaces_cache", "{}")); } catch (Exception ignored) { }
+        if (spaces.length() > 0) spacesOrigin = "本机缓存（上次接口拉取）";
         render();
         fetchRemote();
         fetchOverrides();
+        fetchSpaces();
         checkUpdate();
     }
 
@@ -179,14 +186,16 @@ public class MainActivity extends Activity {
     /** 页眉：夜空渐变 + 大楼剪影 + logo + 金字标题 + 数据状态。 */
     private View buildHeader() {
         FrameLayout head = new FrameLayout(this);
+        // 页眉高度自适应：数据源小字四行完整显示，不再固定高度截断（v1.6.0 修）
         head.setLayoutParams(new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(168)));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        head.setMinimumHeight(dp(168));
         head.addView(new SkylineView(this), new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout inner = new LinearLayout(this);
         inner.setOrientation(LinearLayout.VERTICAL);
-        inner.setPadding(dp(18), dp(20), dp(18), dp(10));
+        inner.setPadding(dp(18), dp(20), dp(18), dp(14));
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -239,7 +248,7 @@ public class MainActivity extends Activity {
         inner.addView(subView);
 
         head.addView(inner, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return head;
     }
 
@@ -287,8 +296,8 @@ public class MainActivity extends Activity {
         nav.setPadding(dp(10), dp(8), dp(10), dp(12));
         nav.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0xE6122148, 0xF2060D22}));
-        String[] icons = {"🏢", "👥", "📋", "📦", "🔋", "⚙️"};
-        String[] names = {"大楼", "成员", "任务", "产品", "额度", "设置"};
+        String[] icons = {"🏢", "👥", "📋", "📦", "🪐", "🔋", "⚙️"};
+        String[] names = {"大楼", "成员", "任务", "产品", "空间", "额度", "设置"};
         for (int i = 0; i < names.length; i++) {
             final int idx = i;
             LinearLayout item = new LinearLayout(this);
@@ -495,7 +504,7 @@ public class MainActivity extends Activity {
 
     /** 数据刷新后重绘但保留滚动位置；设置页不重绘内容，免得清空正在输入的令牌。 */
     private void renderKeepScroll() {
-        if (tab == 5 || !detailSlug.isEmpty()) { renderHeader(); return; }
+        if (tab == 6 || !detailSlug.isEmpty()) { renderHeader(); return; }
         int y = scrollView == null ? 0 : scrollView.getScrollY();
         render();
         if (scrollView != null) scrollView.post(() -> scrollView.scrollTo(0, y));
@@ -523,7 +532,8 @@ public class MainActivity extends Activity {
             case 1: renderMembers(); break;
             case 2: renderTasks(); break;
             case 3: renderProducts(); break;
-            case 4: renderQuota(); break;
+            case 4: renderSpaces(); break;
+            case 5: renderQuota(); break;
             default: renderSettings(); break;
         }
     }
@@ -567,7 +577,8 @@ public class MainActivity extends Activity {
         addFloorButton("4F", "👥 成员层", mCount + " 位成员住在顶层", 1, 0xFFF6DC8A);
         addFloorButton("3F", "📋 任务层", tCount + " 个任务在推进", 2, 0xFF7FB2FF);
         addFloorButton("2F", "📦 产品层", pCount + " 个产品在展厅", 3, 0xFF9BE8C3);
-        addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队平均剩 " + quotaAvg + "%", 4, 0xFFFFC98A);
+        addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队平均剩 " + quotaAvg + "%", 5, 0xFFFFC98A);
+        addFloorButton("🌌", "🪐 空间层", "姐妹们的 Muse 空间，点开逛一逛", 4, 0xFFB79CFF);
         addText("大楼本地 3D 渲染，不耗流量；数据仍走 team.json 缓存/拉取，弱网先看旧数据。");
     }
 
@@ -625,7 +636,7 @@ public class MainActivity extends Activity {
             top.addView(nameCol);
             card.addView(top);
 
-            String space = m.optString("space", "");
+            String space = effSpaceUrl(m);
             card.addView(detail(space.isEmpty() ? "空间链接未登记" : "🌐 " + space.replace("https://", "")));
             if (!m.isNull("quota_remaining")) {
                 int rem = m.optInt("quota_remaining");
@@ -1304,6 +1315,144 @@ public class MainActivity extends Activity {
         });
     }
 
+
+    // ---------- 空间板块（v1.6.0）----------
+
+    /** 成员名 → 空间 slug（子域名），与接口 SPACE_MEMBERS 对应。 */
+    private static String spaceSlug(String name) {
+        switch (name) {
+            case "桐曦": return "tongxi";
+            case "小梧": return "xiaowu";
+            case "晴晴": return "qingqing";
+            case "琪琪": return "qiqi";
+            case "奕晗": return "yihan";
+            case "昕儿": return "xiner";
+            case "若杉": return "ruoshan";
+            case "柳柳": return "liuliu";
+            case "玖棠": return "jiutang";
+            case "沐葵": return "mukui";
+            case "梓宁": return "zining";
+            case "昭萱": return "zhaoxuan";
+            case "芷兰": return "zhilan";
+            case "若英": return "ruoying";
+            case "若华": return "ruohua";
+            case "灵儿": return "linger";
+            case "灼华": return "zhuohua";
+            default: return "";
+        }
+    }
+
+    /** 空间链接有效值：接口登记覆盖层优先，其次 team.json 成员行。 */
+    private String effSpaceUrl(JSONObject m) {
+        JSONObject ov = spaces.optJSONObject(spaceSlug(m.optString("name", "")));
+        if (ov != null && !ov.optString("spaceUrl", "").isEmpty()) return ov.optString("spaceUrl");
+        return m.optString("space", "");
+    }
+
+    /** 拉空间登记覆盖层（姐妹用口令自登记），失败保留缓存并明示，可重试。 */
+    private void fetchSpaces() {
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            boolean ok = false;
+            try {
+                conn = (HttpURLConnection) new URL(API_SPACES_URL).openConnection();
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(15000);
+                conn.setRequestProperty("User-Agent", "DamingHQ/" + APP_VERSION_NAME);
+                if (conn.getResponseCode() == 200) {
+                    JSONObject d = new JSONObject(readAll(conn.getInputStream()));
+                    JSONObject sp = d.optJSONObject("spaces");
+                    if (sp != null) {
+                        spaces = sp;
+                        prefs().edit().putString("spaces_cache", sp.toString()).apply();
+                        ok = true;
+                    }
+                }
+            } catch (Exception ignored) {
+                // 拉不到用缓存，空间页标注缓存状态并给重试
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+            spacesFailed = !ok;
+            spacesOrigin = ok ? "在线接口 · 拉取于 " + nowLabel()
+                    : "同步失败，显示本机缓存（上次接口数据）";
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) renderKeepScroll();
+            });
+        }).start();
+    }
+
+    /** 空间板块：每位成员一张卡，点开进各自 Muse 空间；登记走接口口令自补。 */
+    private void renderSpaces() {
+        JSONArray members = team.optJSONArray("members");
+        if (members == null || members.length() == 0) {
+            addText("暂无成员数据（等数据拉取成功后自动显示）");
+            return;
+        }
+        int linked = 0, registered = 0;
+        for (int i = 0; i < members.length(); i++) {
+            JSONObject m = members.optJSONObject(i);
+            if (m == null) continue;
+            if (!effSpaceUrl(m).isEmpty()) linked++;
+            if (spaces.optJSONObject(spaceSlug(m.optString("name", ""))) != null) registered++;
+        }
+        addSection("空间", "共 " + members.length() + " 位 · 已对接 " + linked
+                + " 个空间 · 接口登记 " + registered + " 个 · 点卡片打开");
+        LinearLayout info = glassCard(false);
+        info.addView(detail("接口数据：" + spacesOrigin));
+        info.addView(detail("姐妹对接：用口令 POST dm.vi.gs/api/space 登记自己空间"
+                + "（slug/member/spaceName/spaceUrl），令牌在私有仓 ai-team/hq-product-token.md"));
+        addAnimated(info);
+        if (spacesFailed) {
+            Button retry = goldButton("空间同步失败，点此重试");
+            retry.setOnClickListener(v -> fetchSpaces());
+            addAnimated(retry);
+        }
+        for (int i = 0; i < members.length(); i++) {
+            JSONObject m = members.optJSONObject(i);
+            if (m == null) continue;
+            String name = m.optString("name", "—");
+            JSONObject ov = spaces.optJSONObject(spaceSlug(name));
+            String url = effSpaceUrl(m);
+            String spaceName = ov != null && !ov.optString("spaceName", "").isEmpty()
+                    ? ov.optString("spaceName") : name + "的空间";
+            LinearLayout card = glassCard(url.isEmpty());
+            LinearLayout top = hRow();
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            top.addView(avatar(name));
+            LinearLayout col = vCol();
+            LinearLayout nameRow = hRow();
+            nameRow.setGravity(Gravity.CENTER_VERTICAL);
+            nameRow.addView(text(spaceName, 17, INK, true));
+            String badge = ov != null ? "接口已登记" : (url.isEmpty() ? "待登记" : "已对接");
+            int badgeBg = ov != null ? 0xFF9BE8C3 : (url.isEmpty() ? 0xFFF5A524 : 0xFF7FB2FF);
+            TextView bp = pill(badge, badgeBg, 0xFF0A1128);
+            LinearLayout.LayoutParams bpLp = wrap();
+            bpLp.setMargins(dp(8), 0, 0, 0);
+            bp.setLayoutParams(bpLp);
+            nameRow.addView(bp);
+            col.addView(nameRow);
+            col.addView(text(name + (m.optString("role").isEmpty() ? "" : " · " + m.optString("role")),
+                    12.5f, MUTED, false));
+            top.addView(col);
+            card.addView(top);
+            card.addView(detail(url.isEmpty() ? "空间链接未登记，等本人用口令对接"
+                    : "🌐 " + url.replace("https://", "")));
+            if (ov != null && !ov.optString("note", "").isEmpty()) {
+                card.addView(detail(ov.optString("note")));
+            }
+            if (ov != null && !ov.optString("updatedAt", "").isEmpty()) {
+                card.addView(detail("登记更新：" + fmtTime(ov.optString("updatedAt"))));
+            }
+            addAnimated(card);
+            if (!url.isEmpty()) {
+                card.setOnClickListener(v -> openUrl(url));
+                card.setOnLongClickListener(v -> { copyLink(url); return true; });
+            }
+        }
+        addText("长按卡片复制空间链接。链接打不开或已更换的，请本人用口令重新登记，App 自动更新。");
+    }
+
     private void renderQuota() {
         JSONArray ann = team.optJSONArray("announcements");
         if (ann != null && ann.length() > 0) {
@@ -1415,7 +1564,7 @@ public class MainActivity extends Activity {
         });
         addAnimated(homeToggle);
         Button refresh = ghostButton("重新拉取 team.json");
-        refresh.setOnClickListener(v -> fetchRemote());
+        refresh.setOnClickListener(v -> { fetchRemote(); fetchOverrides(); fetchSpaces(); });
         addAnimated(refresh);
         Button check = ghostButton(updateUrl.isEmpty() ? "检查更新" : "下载新版更新");
         check.setOnClickListener(v -> {
@@ -1428,7 +1577,7 @@ public class MainActivity extends Activity {
         });
         addAnimated(check);
         if (!updateNotice.isEmpty()) addText(updateNotice);
-        Button prev = ghostButton("下载上一版 v1.4.0（同签名可覆盖升级）");
+        Button prev = ghostButton("下载上一版 v1.5.0（同签名可覆盖升级）");
         prev.setOnClickListener(v -> openUrl(PREV_APK_URL));
         addAnimated(prev);
         addText("上一版直达：" + PREV_APK_URL
@@ -1719,7 +1868,7 @@ public class MainActivity extends Activity {
         private static final float HW = 1.55f, HD = 1.55f, FLOOR_H = 1.22f;
         private static final float TILT = 0.40f;
         // 楼层自下而上：额度/产品/任务/成员
-        private final int[] FLOOR_TABS = {4, 3, 2, 1};
+        private final int[] FLOOR_TABS = {5, 3, 2, 1};
         private final String[] FLOOR_LABELS = {"1F 额度", "2F 产品", "3F 任务", "4F 成员"};
         private final int[] FLOOR_ACCENTS = {0xFFFFC98A, 0xFF9BE8C3, 0xFF7FB2FF, 0xFFF6DC8A};
 

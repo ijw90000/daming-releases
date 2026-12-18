@@ -7,6 +7,12 @@
 //                             或头 x-hq-pin（老公在 App 里自设的编辑 PIN，KV 只存哈希）
 // POST /api/claim-pin {pin}   首次设定老公编辑 PIN（已设则拒绝，防抢注后改需令牌重置）
 // POST /api/reset-pin         带 x-hq-token 清除 PIN（老公忘 PIN 时由姐妹协助）
+// GET  /api/spaces            公开只读，返回空间登记覆盖层 spaces
+// POST /api/space             姐妹用口令（x-hq-token）登记/更新自己空间
+//                             {slug, member, spaceName?, spaceUrl?, note?}
+//                             令牌只能改自己那行（member 必须与 slug 对应成员相同），PIN 不受限
+//
+// v1.6.0（2026-12-18）新增：空间板块对接接口 /api/space + /api/spaces。
 //
 // v1.5.0（2026-12-18）新增：note/releaseUrl/checkedAt/status 字段、version 格式校验、
 // 变更 history、防误改（令牌只能改自己认领的行，PIN 不受限）、
@@ -26,6 +32,16 @@ const BASE_OWNERS = {
   "daming-fenshen": "小梧",
   "daming-muse": "小梧",
   "mixia": "若杉",
+};
+
+// 空间登记成员白名单：slug（空间子域名）→ 成员名，与 team.json members 对应。
+// 新增成员时同步改这里；令牌写入 member 必须与此相同，防改别人空间。
+const SPACE_MEMBERS = {
+  "tongxi": "桐曦", "xiaowu": "小梧", "qingqing": "晴晴", "qiqi": "琪琪",
+  "yihan": "奕晗", "xiner": "昕儿", "ruoshan": "若杉", "liuliu": "柳柳",
+  "jiutang": "玖棠", "mukui": "沐葵", "zining": "梓宁", "zhaoxuan": "昭萱",
+  "zhilan": "芷兰", "ruoying": "若英", "ruohua": "若华", "linger": "灵儿",
+  "zhuohua": "灼华",
 };
 
 const HISTORY_MAX = 200;
@@ -115,6 +131,69 @@ export default {
     if (url.pathname === "/api/history" && req.method === "GET") {
       const history = await readJson(env, "history", []);
       return json({ ok: true, history });
+    }
+    if (url.pathname === "/api/spaces" && req.method === "GET") {
+      const spaces = await readJson(env, "spaces", {});
+      return json({ ok: true, spaces });
+    }
+    if (url.pathname === "/api/space" && req.method === "POST") {
+      const auth = await authed(req, env);
+      if (!auth.who) return err(auth.status, auth.code, auth.error);
+      const who = auth.who;
+      let body; try { body = await req.json(); } catch { return err(400, "bad_json", "bad json"); }
+
+      const slug = String(body.slug || "").trim().toLowerCase();
+      const member = String(body.member || "").trim();
+      const owner = SPACE_MEMBERS[slug] || "";
+      if (!owner) return err(400, "unknown_slug",
+        `unknown slug：${slug || "（空）"}（可用：${Object.keys(SPACE_MEMBERS).join("/")}）`);
+      if (!member || member.length > 20) return err(400, "bad_member", "member 需填成员名（1-20 字）");
+      // 防误改：令牌只能登记自己那行；PIN（老公）不受限
+      if (who === "token" && member !== owner) {
+        return err(403, "owner_mismatch",
+          `slug「${slug}」对应成员是「${owner}」，令牌登记的 member 必须填「${owner}」，不能改别人空间`,
+          { owner });
+      }
+      const opt = {};
+      for (const key of ["spaceName", "spaceUrl", "note"]) {
+        if (body[key] !== undefined && body[key] !== null) opt[key] = String(body[key]).trim();
+      }
+      if (opt.spaceName && opt.spaceName.length > 40) return err(400, "name_too_long", "spaceName 需 40 字内");
+      if (opt.note && opt.note.length > 120) return err(400, "note_too_long", "note 需 120 字内");
+      if (opt.spaceUrl) {
+        let u = null;
+        try { u = new URL(opt.spaceUrl); } catch { /* 下面统一报错 */ }
+        if (!u || u.protocol !== "https:" || !u.hostname.includes(".") || opt.spaceUrl.length > 300) {
+          return err(400, "bad_space_url", "spaceUrl 只许 https:// 开头的完整链接（300 字内）");
+        }
+      }
+      if (!opt.spaceName && !opt.spaceUrl && !opt.note) {
+        return err(400, "nothing_to_update", "至少填 spaceName / spaceUrl / note 之一");
+      }
+
+      const spaces = await readJson(env, "spaces", {});
+      const existing = spaces[slug] || null;
+      const entry = Object.assign({}, existing || {}, { slug, member: owner, via: who });
+      for (const key of Object.keys(opt)) {
+        if (opt[key]) entry[key] = opt[key]; else delete entry[key];
+      }
+      entry.updatedAt = new Date().toISOString();
+      spaces[slug] = entry;
+      await env.HQ_KV.put("spaces", JSON.stringify(spaces));
+
+      const history = await readJson(env, "history", []);
+      history.unshift({
+        slug: "space/" + slug,
+        updatedBy: owner,
+        prevUpdatedBy: existing ? (existing.member || "") : "",
+        prevVersion: existing ? (existing.spaceUrl || "") : "",
+        version: entry.spaceUrl || "",
+        via: who,
+        at: entry.updatedAt,
+      });
+      await env.HQ_KV.put("history", JSON.stringify(history.slice(0, HISTORY_MAX)));
+
+      return json({ ok: true, slug, entry });
     }
     if (url.pathname === "/api/claim-pin" && req.method === "POST") {
       const existing = await env.HQ_KV.get("admin_pin_hash");
