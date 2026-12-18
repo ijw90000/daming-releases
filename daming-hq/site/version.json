@@ -1,6 +1,6 @@
 {
- "versionCode": 10,
- "versionName": "1.7.0",
- "downloadUrl": "https://dm.vi.gs/DamingHQ-1.7.0.apk",
- "notes": "大明总部 v1.7.0：所有产品/空间链接 App 内置打开不跳浏览器（下载类走系统下载）；空间板块纠正为产品空间（19个，含验证码查询/Xmeta待登记链接），个人空间保留下方。可覆盖升级 v1.6.1（同签名）"
+ "versionCode": 11,
+ "versionName": "1.7.1",
+ "downloadUrl": "https://dm.vi.gs/DamingHQ-1.7.1.apk",
+ "notes": "大明总部 v1.7.1：数据自动保鲜（team.json 动态生成、额度实时合并 dmteam 台账，页眉超1小时未更新明示）；产品墙与空间合并为一个板块（产品卡含站点/空间入口内置打开，底部6页签）；大明密聊已下架移除。可覆盖升级 v1.7.0（同签名）"
 }

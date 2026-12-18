@@ -81,9 +81,9 @@ public class MainActivity extends Activity {
     private static final String API_SPACES_URL = "https://dm.vi.gs/api/spaces";
     private static final String API_PSPACES_URL = "https://dm.vi.gs/api/product-spaces";
     // 发版时与 app/build.gradle 的 versionCode/versionName 同步改
-    private static final int APP_VERSION_CODE = 10;
-    private static final String APP_VERSION_NAME = "1.7.0";
-    private static final String PREV_APK_URL = "https://dm.vi.gs/DamingHQ-1.6.1.apk";
+    private static final int APP_VERSION_CODE = 11;
+    private static final String APP_VERSION_NAME = "1.7.1";
+    private static final String PREV_APK_URL = "https://dm.vi.gs/DamingHQ-1.7.0.apk";
     private static final String PREFS = "hq";
     private static final long STALE_MS = 24L * 60 * 60 * 1000;
     private static final long UNCONFIRMED_MS = 7L * 24 * 60 * 60 * 1000; // 超 7 天未确认提示
@@ -108,7 +108,7 @@ public class MainActivity extends Activity {
     private volatile boolean fetching;
     private volatile long lastFetchAt;
     private String fetchStatus = "";
-    private final LinearLayout[] tabBtns = new LinearLayout[7];
+    private final LinearLayout[] tabBtns = new LinearLayout[6];
     private JSONObject team;
     private String dataOrigin = "内置 team.json";
     private String updateNotice = "";
@@ -173,7 +173,7 @@ public class MainActivity extends Activity {
         col.addView(buildBottomNav());
         setContentView(root);
 
-        if (savedInstanceState != null) tab = savedInstanceState.getInt("tab", 0);
+        if (savedInstanceState != null) tab = Math.min(5, Math.max(0, savedInstanceState.getInt("tab", 0)));
         else if (!prefs().getBoolean("home3d", true)) tab = 1; // 关闭 3D 首页时直达成员页
         team = loadCached();
         if (team == null) {
@@ -318,8 +318,8 @@ public class MainActivity extends Activity {
         nav.setPadding(dp(10), dp(8), dp(10), dp(12));
         nav.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{0xE6122148, 0xF2060D22}));
-        String[] icons = {"🏢", "👥", "📋", "📦", "🪐", "🔋", "⚙️"};
-        String[] names = {"大楼", "成员", "任务", "产品", "空间", "额度", "设置"};
+        String[] icons = {"🏢", "👥", "📋", "📦", "🔋", "⚙️"};
+        String[] names = {"大楼", "成员", "任务", "产品", "额度", "设置"};
         for (int i = 0; i < names.length; i++) {
             final int idx = i;
             LinearLayout item = new LinearLayout(this);
@@ -413,7 +413,7 @@ public class MainActivity extends Activity {
                     if (code == 304) {
                         lastFetchAt = System.currentTimeMillis();
                         fetchFailed = false;
-                        fetchStatus = "数据已是最新（" + nowLabel() + " 核对）";
+                        fetchStatus = "服务器无新数据（" + nowLabel() + " 核对）";
                         break;
                     }
                     if (code == 200) {
@@ -510,8 +510,11 @@ public class MainActivity extends Activity {
     private void renderHeader() {
         if (subView == null) return;
         String gen = team.optString("generated_at", "");
+        long genAt = parseIso(gen);
+        String staleWarn = (genAt > 0 && System.currentTimeMillis() - genAt > 60L * 60 * 1000)
+                ? " ⚠ 已超1小时未更新" : "";
         subView.setText("数据源：" + dataOrigin
-                + (gen.isEmpty() ? "" : "\n数据生成：" + fmtTime(gen))
+                + (gen.isEmpty() ? "" : "\n数据生成：" + fmtTime(gen) + staleWarn)
                 + (fetchStatus.isEmpty() ? "" : "\n" + fetchStatus)
                 + (TextUtils.isEmpty(prefs().getString("token", ""))
                         ? "" : "\n已带令牌请求")
@@ -526,7 +529,7 @@ public class MainActivity extends Activity {
 
     /** 数据刷新后重绘但保留滚动位置；设置页不重绘内容，免得清空正在输入的令牌。 */
     private void renderKeepScroll() {
-        if (tab == 6 || !detailSlug.isEmpty()) { renderHeader(); return; }
+        if (tab == 5 || !detailSlug.isEmpty()) { renderHeader(); return; }
         int y = scrollView == null ? 0 : scrollView.getScrollY();
         render();
         if (scrollView != null) scrollView.post(() -> scrollView.scrollTo(0, y));
@@ -554,8 +557,7 @@ public class MainActivity extends Activity {
             case 1: renderMembers(); break;
             case 2: renderTasks(); break;
             case 3: renderProducts(); break;
-            case 4: renderSpaces(); break;
-            case 5: renderQuota(); break;
+            case 4: renderQuota(); break;
             default: renderSettings(); break;
         }
     }
@@ -598,9 +600,8 @@ public class MainActivity extends Activity {
         // 楼层按钮（与 3D 楼层一一对应，3D 点不准时点这里）
         addFloorButton("4F", "👥 成员层", mCount + " 位成员住在顶层", 1, 0xFFF6DC8A);
         addFloorButton("3F", "📋 任务层", tCount + " 个任务在推进", 2, 0xFF7FB2FF);
-        addFloorButton("2F", "📦 产品层", pCount + " 个产品在展厅", 3, 0xFF9BE8C3);
-        addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队平均剩 " + quotaAvg + "%", 5, 0xFFFFC98A);
-        addFloorButton("🌌", "🪐 空间层", "姐妹们的 Muse 空间，点开逛一逛", 4, 0xFFB79CFF);
+        addFloorButton("2F", "📦 产品空间层", pCount + " 个产品与空间在展厅", 3, 0xFF9BE8C3);
+addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队平均剩 " + quotaAvg + "%", 4, 0xFFFFC98A);
         addText("大楼本地 3D 渲染，不耗流量；数据仍走 team.json 缓存/拉取，弱网先看旧数据。");
     }
 
@@ -880,7 +881,7 @@ public class MainActivity extends Activity {
         if (!detailSlug.isEmpty()) { renderProductDetail(); return; }
         JSONArray products = team.optJSONArray("products");
         if (products == null || products.length() == 0) { addText("暂无产品数据（等数据拉取成功后自动显示）"); return; }
-        addSection("产品墙", "共 " + products.length() + " 个产品 · 点卡片看详情 · ☆收藏置顶（长按卡片也可收藏）");
+        addSection("产品与空间", "共 " + products.length() + " 个产品 · 卡上站点/空间点开内置打开 · 点卡片看详情 · ☆收藏置顶");
 
         // 数据时间标注 + 同步状态/重试
         LinearLayout dataCard = glassCard(false);
@@ -952,6 +953,85 @@ public class MainActivity extends Activity {
         productListBox.setOrientation(LinearLayout.VERTICAL);
         content.addView(productListBox);
         refreshProductList();
+        renderExtraProductSpaces();
+        renderPersonalSpaces();
+    }
+
+    /** 产品空间合并表：team.json 打底 + 接口登记覆盖层。 */
+    private java.util.LinkedHashMap<String, JSONObject> mergedProductSpaces() {
+        java.util.LinkedHashMap<String, JSONObject> merged = new java.util.LinkedHashMap<>();
+        JSONArray base = team.optJSONArray("productSpaces");
+        if (base != null) {
+            for (int i = 0; i < base.length(); i++) {
+                JSONObject e = base.optJSONObject(i);
+                if (e != null && !e.optString("slug").isEmpty()) merged.put(e.optString("slug"), e);
+            }
+        }
+        java.util.Iterator<String> keys = pspaces.keys();
+        while (keys.hasNext()) {
+            String slug = keys.next();
+            JSONObject ov = pspaces.optJSONObject(slug);
+            if (ov == null) continue;
+            JSONObject e = merged.containsKey(slug) ? merged.get(slug) : new JSONObject();
+            try {
+                JSONObject copy = new JSONObject(e.toString());
+                java.util.Iterator<String> ok2 = ov.keys();
+                while (ok2.hasNext()) { String k = ok2.next(); copy.put(k, ov.opt(k)); }
+                copy.put("registered", true);
+                merged.put(slug, copy);
+            } catch (Exception ignored) { }
+        }
+        return merged;
+    }
+
+    /** 独立产品空间（无对应产品卡的，如验证码查询/Xmeta/相册）：并入产品板块下方。 */
+    private void renderExtraProductSpaces() {
+        java.util.LinkedHashMap<String, JSONObject> merged = mergedProductSpaces();
+        java.util.Set<String> productSlugs = new java.util.HashSet<>();
+        JSONArray products = team.optJSONArray("products");
+        if (products != null) {
+            for (int i = 0; i < products.length(); i++) {
+                JSONObject pr = products.optJSONObject(i);
+                if (pr != null) productSlugs.add(pr.optString("slug", ""));
+            }
+        }
+        java.util.List<JSONObject> extra = new ArrayList<>();
+        for (java.util.Map.Entry<String, JSONObject> en : merged.entrySet()) {
+            if (!productSlugs.contains(en.getKey())) extra.add(en.getValue());
+        }
+        addSection("独立产品空间", "共 " + extra.size() + " 个 · 点卡片 App 内置打开 · 负责人用口令登记");
+        LinearLayout info = glassCard(false);
+        info.addView(detail("接口数据：" + pspacesOrigin));
+        info.addView(detail("登记：用口令 POST dm.vi.gs/api/product-space"
+                + "（slug/member/spaceName/product/spaceUrl），令牌在私有仓 ai-team/hq-product-token.md"));
+        addAnimated(info);
+        if (pspacesFailed) {
+            Button retry = goldButton("产品空间同步失败，点此重试");
+            retry.setOnClickListener(v -> fetchProductSpaces());
+            addAnimated(retry);
+        }
+        for (JSONObject e : extra) {
+            String spaceName = e.optString("spaceName", e.optString("product", "产品空间"));
+            String url = e.optString("spaceUrl", "");
+            String owner = e.optString("owner", e.optString("member", "待补"));
+            LinearLayout card = glassCard(url.isEmpty());
+            LinearLayout top = hRow();
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            top.addView(productTile(spaceName));
+            LinearLayout col = vCol();
+            col.addView(text(spaceName, 17, INK, true));
+            col.addView(text("负责人：" + owner + (url.isEmpty() ? " · 待登记链接" : ""), 12.5f, MUTED, false));
+            top.addView(col);
+            card.addView(top);
+            card.addView(detail(url.isEmpty() ? "链接待登记，等负责人用口令对接"
+                    : "🪐 " + url.replace("https://", "")));
+            if (!e.optString("note").isEmpty()) card.addView(detail(e.optString("note")));
+            addAnimated(card);
+            if (!url.isEmpty()) {
+                card.setOnClickListener(v -> openUrl(url, spaceName));
+                card.setOnLongClickListener(v -> { copyLink(url); return true; });
+            }
+        }
     }
 
     private View summaryCell(String label, int count, String filter, int color) {
@@ -1056,6 +1136,25 @@ public class MainActivity extends Activity {
             star.setOnClickListener(v -> { toggleFavorite(slug); refreshProductList(); });
             top.addView(star);
             card.addView(top);
+            JSONObject pspace = mergedProductSpaces().get(slug);
+            String spaceUrl = pspace == null ? "" : pspace.optString("spaceUrl", "");
+            LinearLayout links = hRow();
+            links.setPadding(0, dp(8), 0, 0);
+            if (!domain.isEmpty()) {
+                Button siteBtn = ghostButton("🌐 站点 " + domain);
+                siteBtn.setOnClickListener(v -> openUrl("https://" + domain, pr.optString("name", "")));
+                links.addView(siteBtn);
+            }
+            if (!spaceUrl.isEmpty() && !spaceUrl.equals("https://" + domain)) {
+                Button spaceBtn = ghostButton("🪐 空间");
+                spaceBtn.setOnClickListener(v -> openUrl(spaceUrl,
+                        pspace.optString("spaceName", pr.optString("name", ""))));
+                LinearLayout.LayoutParams slp = wrap();
+                slp.setMargins(dp(8), 0, 0, 0);
+                spaceBtn.setLayoutParams(slp);
+                links.addView(spaceBtn);
+            }
+            if (links.getChildCount() > 0) card.addView(links);
             productListBox.addView(card);
             card.setOnClickListener(v -> openDetail(slug));
             card.setOnLongClickListener(v -> { toggleFavorite(slug); refreshProductList(); return true; });
@@ -2137,7 +2236,7 @@ public class MainActivity extends Activity {
         private static final float HW = 1.55f, HD = 1.55f, FLOOR_H = 1.22f;
         private static final float TILT = 0.40f;
         // 楼层自下而上：额度/产品/任务/成员
-        private final int[] FLOOR_TABS = {5, 3, 2, 1};
+        private final int[] FLOOR_TABS = {4, 3, 2, 1};
         private final String[] FLOOR_LABELS = {"1F 额度", "2F 产品", "3F 任务", "4F 成员"};
         private final int[] FLOOR_ACCENTS = {0xFFFFC98A, 0xFF9BE8C3, 0xFF7FB2FF, 0xFFF6DC8A};
 

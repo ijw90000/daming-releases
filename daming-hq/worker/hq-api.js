@@ -124,9 +124,61 @@ async function readJson(env, key, fallback) {
   try { return JSON.parse(raw); } catch { return fallback; }
 }
 
+// team.json 动态生成（2026-12-18 修数据对不上）：基底取 Pages 源站 team.json
+// （产品/任务/公告/空间），额度每次请求实时拉 dmteam.vi.gs/quotas 合并
+// （源头私有仓 ai-team/quota-ledger.md 各人行），generated_at=请求时刻（巴新）。
+// dmteam 拉不到时明说 quota_live=false 并保留基底额度，绝不装新数据。
+function pngNow() {
+  const d = new Date(Date.now() + 10 * 3600 * 1000);
+  return d.toISOString().replace(/\.\d+Z$/, "+10:00");
+}
+async function dynamicTeam() {
+  const baseResp = await fetch("https://daming-hq.pages.dev/team.json",
+    { headers: { "Cache-Control": "no-cache" } });
+  if (!baseResp.ok) throw new Error("base team.json HTTP " + baseResp.status);
+  const team = await baseResp.json();
+  let live = false, pushedAt = "";
+  try {
+    const qResp = await fetch("https://dmteam.vi.gs/quotas",
+      { headers: { "Cache-Control": "no-cache" } });
+    if (qResp.ok) {
+      const q = await qResp.json();
+      const rows = {};
+      for (const r of (q.rows || [])) rows[r.name] = r;
+      for (const m of (team.members || [])) {
+        const r = rows[m.name];
+        if (!r) continue;
+        m.quota_remaining = r.remaining;
+        m.quota_used = r.used;
+        m.reset_at = r.reset_at;
+        m.extra = r.extra;
+        m.updated_at = String(r.updated_at || "").replace(" ", "T") + ":00+10:00";
+        m.source = "ai-team/quota-ledger.md（经 dmteam.vi.gs/quotas 同步）";
+      }
+      live = true;
+      pushedAt = q.pushed_at || "";
+    }
+  } catch { /* 拉不到走基底并明说 */ }
+  team.generated_at = pngNow();
+  team.quota_live = live;
+  team.quota_pushed_at = pushedAt;
+  team.source = live
+    ? "额度实时合并 dmteam.vi.gs/quotas（源头私有仓 quota-ledger.md）；产品/任务/公告 team.json 基底"
+    : "⚠ 额度实时源 dmteam.vi.gs 拉取失败，显示基底快照额度";
+  return team;
+}
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+    if ((url.pathname === "/team.json" || url.pathname === "/api/team")
+        && req.method === "GET") {
+      try {
+        return json(await dynamicTeam());
+      } catch (e) {
+        return err(502, "team_gen_failed", "team.json 动态生成失败：" + e.message);
+      }
+    }
     if (url.pathname === "/api/products" && req.method === "GET") {
       const overrides = await readJson(env, "overrides", {});
       const history = await readJson(env, "history", []);

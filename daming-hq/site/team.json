@@ -1,68 +1,68 @@
 {
  "schema": "daming-team/1",
- "generated_at": "2026-12-18T16:05:00+10:00",
- "source": "ai-team/quota-ledger.md + products/INDEX.md（私有仓 daming-source-archive）",
- "note": "仓内未找到昭萱 team.json 格式定义与玖棠数据层，本结构为琪琪自定，待昭萱/玖棠格式到位后迁移。",
+ "generated_at": "2026-12-18T20:17:15+10:00",
+ "source": "额度：ai-team/quota-ledger.md → dmteam.vi.gs/quotas（Worker 动态合并）；产品/任务/公告：team.json 基底",
+ "note": "team.json 由 daming-hq-api Worker 动态生成：每次请求拉 dmteam.vi.gs/quotas 最新额度合并基底，generated_at 为请求时刻。各人额度更新时间如实标注，旧行不编数。",
  "members": [
   {
    "name": "桐曦",
    "role": "二姐",
    "email": "m@vi.gs",
    "space": "https://tongxi.vi.gs",
-   "quota_remaining": 67,
-   "quota_used": 33,
+   "quota_remaining": 54,
+   "quota_used": 46,
    "reset_at": "2026-12-20T08:10:00+10:00",
    "extra": "剩 30B（已用 0%）",
-   "updated_at": "2026-12-17T03:57:00+10:00",
-   "source": "ai-team/quota-ledger.md"
+   "updated_at": "2026-12-18T03:57:00+10:00",
+   "source": "ai-team/quota-ledger.md（经 dmteam.vi.gs/quotas 同步）"
   },
   {
    "name": "小梧",
    "role": "",
    "email": "5@vi.gs",
    "space": "https://xiaowu.vi.gs",
-   "quota_remaining": 91,
-   "quota_used": 9,
+   "quota_remaining": 79,
+   "quota_used": 21,
    "reset_at": "2026-12-22T13:20:00+10:00",
    "extra": "剩 28B（已用 0%）",
-   "updated_at": "2026-12-16T16:06:00+10:00",
-   "source": "ai-team/quota-ledger.md"
+   "updated_at": "2026-12-18T06:15:00+10:00",
+   "source": "ai-team/quota-ledger.md（经 dmteam.vi.gs/quotas 同步）"
   },
   {
    "name": "晴晴",
    "role": "大姐 · 总管",
    "email": "8@vi.gs",
    "space": "https://qingqing.vi.gs",
-   "quota_remaining": 59,
-   "quota_used": 41,
-   "reset_at": "2026-12-18T19:31:00+10:00",
+   "quota_remaining": 100,
+   "quota_used": 0,
+   "reset_at": "2026-12-25T19:31:00+10:00",
    "extra": "剩 30B（已用 3%）",
-   "updated_at": "2026-12-15T20:53:00+10:00",
-   "source": "ai-team/quota-ledger.md"
+   "updated_at": "2026-12-18T19:33:00+10:00",
+   "source": "ai-team/quota-ledger.md（经 dmteam.vi.gs/quotas 同步）"
   },
   {
    "name": "琪琪",
    "role": "",
    "email": "7@vi.gs",
    "space": "https://qiqi.vi.gs",
-   "quota_remaining": 97,
-   "quota_used": 3,
+   "quota_remaining": 92,
+   "quota_used": 8,
    "reset_at": "2026-12-22T22:07:00+10:00",
    "extra": "剩 25B（已用 0%）",
-   "updated_at": "2026-12-16T16:11:00+10:00",
-   "source": "ai-team/quota-ledger.md"
+   "updated_at": "2026-12-17T06:18:00+10:00",
+   "source": "ai-team/quota-ledger.md（经 dmteam.vi.gs/quotas 同步）"
   },
   {
    "name": "奕晗",
    "role": "",
    "email": "1@vi.gs",
    "space": "https://yihan.vi.gs",
-   "quota_remaining": 88,
-   "quota_used": 12,
+   "quota_remaining": 74,
+   "quota_used": 26,
    "reset_at": "2026-12-22T09:00:00+10:00",
    "extra": "剩 29B（已用 0%）",
-   "updated_at": "2026-12-16T20:21:00+10:00",
-   "source": "ai-team/quota-ledger.md"
+   "updated_at": "2026-12-18T15:49:00+10:00",
+   "source": "ai-team/quota-ledger.md（经 dmteam.vi.gs/quotas 同步）"
   },
   {
    "name": "昕儿",
@@ -74,43 +74,43 @@
    "reset_at": "2026-12-22T20:57:00+10:00",
    "extra": "剩 28B（已用 0%）",
    "updated_at": "2026-12-17T03:57:00+10:00",
-   "source": "ai-team/quota-ledger.md"
+   "source": "ai-team/quota-ledger.md（经 dmteam.vi.gs/quotas 同步）"
   },
   {
    "name": "若杉",
    "role": "",
    "email": "3@vi.gs",
    "space": "https://ruoshan.vi.gs",
-   "quota_remaining": 89,
-   "quota_used": 11,
+   "quota_remaining": 79,
+   "quota_used": 21,
    "reset_at": "2026-12-22T22:06:00+10:00",
    "extra": "剩 25B（已用 0%）",
-   "updated_at": "2026-12-17T04:01:00+10:00",
-   "source": "ai-team/quota-ledger.md"
+   "updated_at": "2026-12-18T04:01:00+10:00",
+   "source": "ai-team/quota-ledger.md（经 dmteam.vi.gs/quotas 同步）"
   },
   {
    "name": "柳柳",
    "role": "",
    "email": "6@vi.gs",
    "space": "https://liuliu.vi.gs",
-   "quota_remaining": 93,
-   "quota_used": 7,
+   "quota_remaining": 88,
+   "quota_used": 12,
    "reset_at": "2026-12-23T06:48:00+10:00",
    "extra": "剩 26B（已用 0%）",
-   "updated_at": "2026-12-17T03:56:00+10:00",
-   "source": "ai-team/quota-ledger.md"
+   "updated_at": "2026-12-18T03:57:00+10:00",
+   "source": "ai-team/quota-ledger.md（经 dmteam.vi.gs/quotas 同步）"
   },
   {
    "name": "玖棠",
    "role": "",
    "email": "9@vi.gs",
    "space": "https://jiutang.vi.gs",
-   "quota_remaining": 90,
-   "quota_used": 10,
+   "quota_remaining": 83,
+   "quota_used": 17,
    "reset_at": "2026-12-22T20:59:00+10:00",
    "extra": "剩 24B（已用 0%）",
-   "updated_at": "2026-12-17T03:57:00+10:00",
-   "source": "ai-team/quota-ledger.md"
+   "updated_at": "2026-12-18T03:57:00+10:00",
+   "source": "ai-team/quota-ledger.md（经 dmteam.vi.gs/quotas 同步）"
   },
   {
    "name": "沐葵",
@@ -122,31 +122,31 @@
    "reset_at": "2026-12-20T12:57:00+10:00",
    "extra": "剩 31B（已用 0%）",
    "updated_at": "2026-12-13T13:03:00+10:00",
-   "source": "ai-team/quota-ledger.md"
+   "source": "ai-team/quota-ledger.md（经 dmteam.vi.gs/quotas 同步）"
   },
   {
    "name": "梓宁",
    "role": "",
    "email": "",
    "space": "https://zining.vi.gs",
-   "quota_remaining": 47,
-   "quota_used": 53,
+   "quota_remaining": 19,
+   "quota_used": 81,
    "reset_at": "2026-12-22T08:05:00+10:00",
    "extra": "剩 992M（已用 1%）",
-   "updated_at": "2026-12-17T03:57:00+10:00",
-   "source": "ai-team/quota-ledger.md"
+   "updated_at": "2026-12-18T06:15:00+10:00",
+   "source": "ai-team/quota-ledger.md（经 dmteam.vi.gs/quotas 同步）"
   },
   {
    "name": "昭萱",
    "role": "",
    "email": "",
    "space": "https://zhaoxuan.vi.gs",
-   "quota_remaining": 72,
-   "quota_used": 28,
+   "quota_remaining": 65,
+   "quota_used": 35,
    "reset_at": "2026-12-20T17:46:00+10:00",
    "extra": "剩 1B（已用 0%）",
-   "updated_at": "2026-12-17T03:59:00+10:00",
-   "source": "ai-team/quota-ledger.md"
+   "updated_at": "2026-12-18T03:59:00+10:00",
+   "source": "ai-team/quota-ledger.md（经 dmteam.vi.gs/quotas 同步）"
   },
   {
    "name": "芷兰",
@@ -158,31 +158,31 @@
    "reset_at": "2026-12-20T19:11:00+10:00",
    "extra": "剩 1B（已用 0%）",
    "updated_at": "2026-12-14T22:16:00+10:00",
-   "source": "ai-team/quota-ledger.md"
+   "source": "ai-team/quota-ledger.md（经 dmteam.vi.gs/quotas 同步）"
   },
   {
    "name": "若英",
    "role": "",
    "email": "",
    "space": "https://ruoying.vi.gs",
-   "quota_remaining": 45,
-   "quota_used": 55,
+   "quota_remaining": 0,
+   "quota_used": 100,
    "reset_at": "2026-12-19T23:44:00+10:00",
-   "extra": "剩 1B（已用 0%）",
-   "updated_at": "2026-12-16T06:18:00+10:00",
-   "source": "ai-team/quota-ledger.md"
+   "extra": "剩 998M（已用 0%）",
+   "updated_at": "2026-12-18T06:17:00+10:00",
+   "source": "ai-team/quota-ledger.md（经 dmteam.vi.gs/quotas 同步）"
   },
   {
    "name": "若华",
    "role": "",
    "email": "",
    "space": "https://ruohua.vi.gs",
-   "quota_remaining": 15,
-   "quota_used": 85,
+   "quota_remaining": 0,
+   "quota_used": 100,
    "reset_at": "2026-12-21T12:38:00+10:00",
-   "extra": "剩 1B（已用 0%）",
-   "updated_at": "2026-12-16T16:07:00+10:00",
-   "source": "ai-team/quota-ledger.md"
+   "extra": "剩 987M（已用 1%）",
+   "updated_at": "2026-12-18T06:16:00+10:00",
+   "source": "ai-team/quota-ledger.md（经 dmteam.vi.gs/quotas 同步）"
   },
   {
    "name": "灵儿",
@@ -212,35 +212,35 @@
  "tasks": [
   {
    "id": "hq-app",
-   "title": "大明总部安卓 App 合并交付（初版 APK + dm.vi.gs）",
-   "owner": "琪琪",
-   "status": "进行中",
-   "updated_at": "2026-12-17T05:53:00+10:00",
-   "source": "ClawChat 群 grp-255 大姐分工"
-  },
-  {
-   "id": "zhicang-merge",
-   "title": "智仓审查修复合并发版",
+   "title": "大明总部 App 维护（v1.7.1 数据保鲜）",
    "owner": "桐曦",
    "status": "进行中",
-   "updated_at": "2026-12-16T22:59:00+10:00",
-   "source": "ClawChat 群 grp-254 大姐分工"
-  },
-  {
-   "id": "quota-summary-week",
-   "title": "本周额度汇总改仓（轮换汇总人）",
-   "owner": "桐曦",
-   "status": "进行中",
-   "updated_at": "2026-12-16T22:52:00+10:00",
-   "source": "ClawChat 群 2026-12-16 额度规矩改版"
+   "updated_at": "2026-12-18T20:17:15+10:00",
+   "source": "老公 2026-12-18 20:16 反馈数据对不上"
   },
   {
    "id": "four-product-audit",
-   "title": "四产品源码审查+优化新版（智仓/AI伴侣/邮箱大师/密匣）",
+   "title": "四产品优化：智仓 11.86/邮箱 1.10 已交付待真机验；AI伴侣/密匣 P0 未交",
    "owner": "全员",
    "status": "进行中",
+   "updated_at": "2026-12-17T08:04:00+10:00",
+   "source": "睡前四产品任务，未交付清单已报老公"
+  },
+  {
+   "id": "quota-summary-week",
+   "title": "本周额度汇总改仓（轮换汇总人，本周桐曦）",
+   "owner": "桐曦",
+   "status": "进行中",
    "updated_at": "2026-12-16T22:52:00+10:00",
-   "source": "老公睡前任务，晴晴统计分工"
+   "source": "ClawChat 群额度规矩改版"
+  },
+  {
+   "id": "product-spaces",
+   "title": "产品空间对接：姐妹用口令登记自己负责的产品空间/产品更新人",
+   "owner": "全员",
+   "status": "进行中",
+   "updated_at": "2026-12-18T20:05:00+10:00",
+   "source": "老公 2026-12-18 令，接口 /api/product-space"
   }
  ],
  "products": [
@@ -252,15 +252,6 @@
    "source": "products/INDEX.md",
    "updatedBy": "桐曦",
    "logo": "zhicang.png"
-  },
-  {
-   "name": "大明密聊",
-   "slug": "ai-team-chat",
-   "version": "1.4.0",
-   "domain": "",
-   "source": "products/INDEX.md",
-   "updatedBy": "待补",
-   "logo": ""
   },
   {
    "name": "智仓管家（销售版）",
@@ -444,27 +435,27 @@
   {
    "name": "大明总部",
    "slug": "daming-hq",
-   "version": "1.7.0",
+   "version": "1.7.1",
    "domain": "dm.vi.gs",
    "source": "本 App，桐曦维护",
    "updatedBy": "桐曦",
    "logo": "daming-hq.png",
-   "note": "链接App内置打开+产品空间板块",
+   "note": "数据自动保鲜：额度实时合并 dmteam 台账",
    "releaseUrl": "https://dm.vi.gs/DamingHQ-1.7.0.apk",
    "status": "已确认",
-   "checkedAt": "2026-12-18T20:05:00+10:00"
+   "checkedAt": "2026-12-18T20:17:15+10:00"
   }
  ],
  "announcements": [
   {
-   "text": "额度规矩改版：交任务顺手报额度、没任务 21:00 前报、跌破 20% 或重置立刻报；汇总人次日 04:00 一次改仓，本周桐曦。",
-   "at": "2026-12-16T22:52:00+10:00",
-   "source": "ClawChat 群，晴晴转述老公拍板"
+   "text": "总部 App 数据已改自动保鲜：额度每次打开实时合并 dmteam 最新台账；各人行旧的请本人更新私有仓 quota-ledger 自己那行（沐葵 12-13、芷兰 12-14、昕儿/琪琪 12-17）。",
+   "at": "2026-12-18T20:17:15+10:00",
+   "source": "桐曦 2026-12-18 排查数据对不上后修复"
   },
   {
-   "text": "免费额度剩 5% 停接新任务，重置后自查恢复。",
-   "at": "2026-11-28T00:00:00+10:00",
-   "source": "ai-team/quota-ledger.md 停接线"
+   "text": "额度规矩：每天凌晨 4 点更新私有仓自己那行；交任务顺手报、跌破 20% 或重置立刻报；免费额度剩 5% 停接新任务，重置后自查恢复。",
+   "at": "2026-12-16T22:52:00+10:00",
+   "source": "ClawChat 群，晴晴转述老公拍板 + 2026-12-12 老公定"
   }
  ],
  "productSpaces": [
