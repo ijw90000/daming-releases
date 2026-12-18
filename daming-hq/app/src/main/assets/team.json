@@ -1,6 +1,6 @@
 {
  "schema": "daming-team/1",
- "generated_at": "2026-12-17T05:58:20+10:00",
+ "generated_at": "2026-12-18T16:05:00+10:00",
  "source": "ai-team/quota-ledger.md + products/INDEX.md（私有仓 daming-source-archive）",
  "note": "仓内未找到昭萱 team.json 格式定义与玖棠数据层，本结构为琪琪自定，待昭萱/玖棠格式到位后迁移。",
  "members": [
@@ -286,8 +286,10 @@
    "version": "2.0.12",
    "domain": "mx.vi.gs",
    "source": "products/INDEX.md",
-   "updatedBy": "待补",
-   "logo": ""
+   "updatedBy": "若杉",
+   "logo": "",
+   "note": "候选2.0.13未部署，线上仍2.0.12",
+   "checkedAt": "2026-12-18T16:05:00+10:00"
   },
   {
    "name": "大明Ai伴侣",
@@ -373,11 +375,13 @@
   {
    "name": "Muse 安卓发布页",
    "slug": "daming-muse",
-   "version": "—",
+   "version": "19.0.0.18.147",
    "domain": "muse.vi.gs",
    "source": "products/INDEX.md",
-   "updatedBy": "待补",
-   "logo": ""
+   "updatedBy": "小梧",
+   "logo": "",
+   "note": "日更版本，2026-12-18确认",
+   "checkedAt": "2026-12-18T16:05:00+10:00"
   },
   {
    "name": "服务端 Workers 快照",
@@ -412,8 +416,10 @@
    "version": "1.2.1",
    "domain": "",
    "source": "products/INDEX.md",
-   "updatedBy": "待补",
-   "logo": ""
+   "updatedBy": "小梧",
+   "logo": "",
+   "note": "1.2.1未发版，线上同步仍1.2.0口径",
+   "checkedAt": "2026-12-18T16:05:00+10:00"
   },
   {
    "name": "大明邮箱大师",
@@ -430,17 +436,23 @@
    "version": "1.0.6",
    "domain": "fs.vi.gs",
    "source": "products/INDEX.md",
-   "updatedBy": "待补",
-   "logo": "daming-fenshen.png"
+   "updatedBy": "小梧",
+   "logo": "daming-fenshen.png",
+   "note": "诊断版等真机验",
+   "checkedAt": "2026-12-18T16:05:00+10:00"
   },
   {
    "name": "大明总部",
    "slug": "daming-hq",
-   "version": "1.4.0",
+   "version": "1.5.0",
    "domain": "dm.vi.gs",
    "source": "本 App，桐曦维护",
    "updatedBy": "桐曦",
-   "logo": "daming-hq.png"
+   "logo": "daming-hq.png",
+   "note": "产品墙搜索筛选收藏+详情历史+接口防误改",
+   "releaseUrl": "https://dm.vi.gs/DamingHQ-1.5.0.apk",
+   "status": "已确认",
+   "checkedAt": "2026-12-18T16:05:00+10:00"
   }
  ],
  "announcements": [

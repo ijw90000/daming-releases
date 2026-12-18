@@ -1,14 +1,36 @@
 // 大明总部产品数据接口：姐妹自补 / 老公编辑「产品版本 + 最后更新人」。
-// GET  /api/products          公开只读，返回 overrides
-// POST /api/product           写一条 {slug, updatedBy, version?}
+// GET  /api/products          公开只读，返回 overrides + history（最近 200 条变更）
+// GET  /api/history           公开只读，只返回 history
+// POST /api/product           写一条 {slug, updatedBy, version?, note?, releaseUrl?,
+//                               checkedAt?, status?, expectedUpdatedAt?}
 //                             鉴权：头 x-hq-token（姐妹令牌，存私有仓 ai-team/hq-product-token.md）
 //                             或头 x-hq-pin（老公在 App 里自设的编辑 PIN，KV 只存哈希）
 // POST /api/claim-pin {pin}   首次设定老公编辑 PIN（已设则拒绝，防抢注后改需令牌重置）
 // POST /api/reset-pin         带 x-hq-token 清除 PIN（老公忘 PIN 时由姐妹协助）
+//
+// v1.5.0（2026-12-18）新增：note/releaseUrl/checkedAt/status 字段、version 格式校验、
+// 变更 history、防误改（令牌只能改自己认领的行，PIN 不受限）、
+// PIN 连错 5 次锁定 10 分钟、expectedUpdatedAt 乐观锁冲突返回 409。
 const SLUGS = new Set(["zhicang","ai-team-chat","zhicang-sales","xiaozhangben","mixia",
   "ai-companion","lingkong","jiakangji","kuaiyi","fuel","search-station","duanju",
   "damingnav","daming-tools","daming-muse","server-workers","ogden","chama",
   "personal-records","daming-mail","daming-fenshen","daming-hq"]);
+
+// team.json 里已认领、但 override 里还没有记录的产品：首次令牌写入也按认领人校验，
+// 防别人抢先写一条 override 把认领顶掉。team.json 新增认领时同步改这里。
+const BASE_OWNERS = {
+  "zhicang": "桐曦",
+  "daming-mail": "桐曦",
+  "daming-hq": "桐曦",
+  "personal-records": "小梧",
+  "daming-fenshen": "小梧",
+  "daming-muse": "小梧",
+  "mixia": "若杉",
+};
+
+const HISTORY_MAX = 200;
+const PIN_MAX_FAIL = 5;
+const PIN_LOCK_MS = 10 * 60 * 1000;
 
 function json(obj, status) {
   return new Response(JSON.stringify(obj), {
@@ -17,61 +39,186 @@ function json(obj, status) {
                "Cache-Control": "no-store" },
   });
 }
+function err(status, code, message, extra) {
+  return json(Object.assign({ ok: false, code, error: message }, extra || {}), status);
+}
 async function sha256Hex(s) {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
+
+// version 宽松校验：数字点分（1.2.3 / v1.2 / 19.0.0.18.147）、日期（2026-12-18）、
+// 或含中文的说明（30 字内，如「已停更，仅存档」）。纯字母乱填/符号串拒绝并明说。
+function validVersion(v) {
+  if (!v || v.length > 30) return false;
+  if (/^v?\d+(\.\d+){0,5}([.\-+][0-9A-Za-z]+)*$/.test(v)) return true;
+  if (/^\d{4}[-/]\d{1,2}([-/]\d{1,2})?$/.test(v)) return true;
+  if (/[一-鿿]/.test(v) && !/[<>"'\\;]/.test(v)) return true;
+  return false;
+}
+
+// 返回 {who:"token"|"pin"} 或 {status, code, error}（PIN 锁定/错误时带明确原因）。
 async function authed(req, env) {
   const token = req.headers.get("x-hq-token") || "";
-  if (env.HQ_TOKEN && token && token === env.HQ_TOKEN) return "token";
+  if (env.HQ_TOKEN && token && token === env.HQ_TOKEN) return { who: "token" };
   const pin = req.headers.get("x-hq-pin") || "";
   if (pin) {
     const stored = await env.HQ_KV.get("admin_pin_hash");
-    if (stored && (await sha256Hex(pin)) === stored) return "pin";
+    if (stored) {
+      const now = Date.now();
+      let fail = { count: 0, lockedUntil: 0 };
+      try {
+        const rawFail = await env.HQ_KV.get("pin_fail");
+        if (rawFail) fail = Object.assign(fail, JSON.parse(rawFail));
+      } catch { /* 计数坏了按 0 处理，不挡正常登录 */ }
+      if (fail.lockedUntil > now) {
+        const mins = Math.ceil((fail.lockedUntil - now) / 60000);
+        return { status: 429, code: "pin_locked",
+                 error: `PIN 已锁定（连续错误 ${PIN_MAX_FAIL} 次），约 ${mins} 分钟后再试` };
+      }
+      if ((await sha256Hex(pin)) === stored) {
+        if (fail.count || fail.lockedUntil) await env.HQ_KV.delete("pin_fail");
+        return { who: "pin" };
+      }
+      // PIN 不对：计数，满 5 次锁定 10 分钟
+      const count = (fail.lockedUntil && fail.lockedUntil <= now) ? 1 : (fail.count || 0) + 1;
+      if (count >= PIN_MAX_FAIL) {
+        await env.HQ_KV.put("pin_fail",
+          JSON.stringify({ count, lockedUntil: now + PIN_LOCK_MS }));
+        return { status: 429, code: "pin_locked",
+                 error: `PIN 连续错误 ${PIN_MAX_FAIL} 次，已锁定 10 分钟，10 分钟后再试` };
+      }
+      await env.HQ_KV.put("pin_fail", JSON.stringify({ count, lockedUntil: 0 }));
+      return { status: 401, code: "pin_wrong",
+               error: `PIN 不对（已错 ${count} 次，错 ${PIN_MAX_FAIL} 次锁定 10 分钟）` };
+    }
+    // PIN 还没设定：不计数，App 会走 claim-pin 首次设定流程
+    return { status: 401, code: "pin_not_set", error: "PIN 尚未设定" };
   }
-  return null;
+  return { status: 401, code: "unauthorized", error: "unauthorized（需 x-hq-token 或 x-hq-pin）" };
+}
+
+async function readJson(env, key, fallback) {
+  const raw = await env.HQ_KV.get(key);
+  if (!raw) return fallback;
+  try { return JSON.parse(raw); } catch { return fallback; }
 }
 
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     if (url.pathname === "/api/products" && req.method === "GET") {
-      const raw = await env.HQ_KV.get("overrides");
-      return json({ ok: true, overrides: raw ? JSON.parse(raw) : {} });
+      const overrides = await readJson(env, "overrides", {});
+      const history = await readJson(env, "history", []);
+      return json({ ok: true, overrides, history });
+    }
+    if (url.pathname === "/api/history" && req.method === "GET") {
+      const history = await readJson(env, "history", []);
+      return json({ ok: true, history });
     }
     if (url.pathname === "/api/claim-pin" && req.method === "POST") {
       const existing = await env.HQ_KV.get("admin_pin_hash");
-      if (existing) return json({ ok: false, error: "PIN 已设定" }, 409);
-      let body; try { body = await req.json(); } catch { return json({ ok: false, error: "bad json" }, 400); }
+      if (existing) return err(409, "pin_exists", "PIN 已设定");
+      let body; try { body = await req.json(); } catch { return err(400, "bad_json", "bad json"); }
       const pin = String(body.pin || "");
-      if (pin.length < 4 || pin.length > 32) return json({ ok: false, error: "PIN 需 4-32 位" }, 400);
+      if (pin.length < 4 || pin.length > 32) return err(400, "bad_pin", "PIN 需 4-32 位");
       await env.HQ_KV.put("admin_pin_hash", await sha256Hex(pin));
+      await env.HQ_KV.delete("pin_fail");
       return json({ ok: true });
     }
     if (url.pathname === "/api/reset-pin" && req.method === "POST") {
       const token = req.headers.get("x-hq-token") || "";
-      if (!env.HQ_TOKEN || token !== env.HQ_TOKEN) return json({ ok: false, error: "unauthorized" }, 401);
+      if (!env.HQ_TOKEN || token !== env.HQ_TOKEN) return err(401, "unauthorized", "unauthorized");
       await env.HQ_KV.delete("admin_pin_hash");
+      await env.HQ_KV.delete("pin_fail");
       return json({ ok: true });
     }
     if (url.pathname === "/api/product" && req.method === "POST") {
-      const who = await authed(req, env);
-      if (!who) return json({ ok: false, error: "unauthorized" }, 401);
-      let body; try { body = await req.json(); } catch { return json({ ok: false, error: "bad json" }, 400); }
+      const auth = await authed(req, env);
+      if (!auth.who) return err(auth.status, auth.code, auth.error);
+      const who = auth.who;
+      let body; try { body = await req.json(); } catch { return err(400, "bad_json", "bad json"); }
+
       const slug = String(body.slug || "");
       const updatedBy = String(body.updatedBy || "").trim();
-      const version = body.version == null ? null : String(body.version).trim();
-      if (!SLUGS.has(slug)) return json({ ok: false, error: "unknown slug" }, 400);
-      if (!updatedBy || updatedBy.length > 20) return json({ ok: false, error: "updatedBy 需 1-20 字" }, 400);
-      if (version !== null && (version.length > 30)) return json({ ok: false, error: "version 太长" }, 400);
-      const raw = await env.HQ_KV.get("overrides");
-      const overrides = raw ? JSON.parse(raw) : {};
-      const entry = { updatedBy, updatedAt: new Date().toISOString(), via: who };
-      if (version) entry.version = version;
+      if (!SLUGS.has(slug)) return err(400, "unknown_slug", `unknown slug：${slug || "（空）"}`);
+      if (!updatedBy || updatedBy.length > 20) return err(400, "bad_updated_by", "updatedBy 需 1-20 字");
+
+      // 可选字段：不传 = 保持原值；传空字符串 = 清除该字段
+      const opt = {};
+      for (const key of ["version", "note", "releaseUrl", "checkedAt", "status"]) {
+        if (body[key] !== undefined && body[key] !== null) opt[key] = String(body[key]).trim();
+      }
+      if (opt.version && !validVersion(opt.version)) {
+        return err(400, "bad_version",
+          "version 格式不对：请填数字点分版本（如 1.2.3）、日期（如 2026-12-18）或中文说明（30 字内）");
+      }
+      if (opt.note && opt.note.length > 120) return err(400, "note_too_long", "note 需 120 字内（一句更新说明）");
+      if (opt.status && opt.status.length > 30) return err(400, "status_too_long", "status 需 30 字内（如 已确认/待确认/异常）");
+      if (opt.releaseUrl) {
+        let u = null;
+        try { u = new URL(opt.releaseUrl); } catch { /* 下面统一报错 */ }
+        if (!u || u.protocol !== "https:" || !u.hostname.includes(".") || opt.releaseUrl.length > 300) {
+          return err(400, "bad_release_url", "releaseUrl 只许 https:// 开头的完整链接（300 字内）");
+        }
+      }
+      if (opt.checkedAt) {
+        const t = Date.parse(opt.checkedAt);
+        if (Number.isNaN(t) || opt.checkedAt.length > 40) {
+          return err(400, "bad_checked_at", "checkedAt 需 ISO 时间（如 2026-12-18T16:00:00+10:00）");
+        }
+        opt.checkedAt = new Date(t).toISOString();
+      }
+
+      const overrides = await readJson(env, "overrides", {});
+      const existing = overrides[slug] || null;
+
+      // 乐观锁：带了 expectedUpdatedAt 且与现值不一致 = 打开后已被人改过，409 不覆盖
+      if (body.expectedUpdatedAt !== undefined && body.expectedUpdatedAt !== null) {
+        const expected = String(body.expectedUpdatedAt);
+        const current = existing ? String(existing.updatedAt || "") : "";
+        if (expected !== current) {
+          return err(409, "conflict", "已被人更新，请刷新再改",
+            { currentUpdatedAt: current,
+              currentUpdatedBy: existing ? (existing.updatedBy || "") : "" });
+        }
+      }
+
+      // 防误改：令牌写入只能改自己认领的行（override 已有认领人，或 team.json 已认领）；
+      // 首次认领（无认领人/待补）不受限；PIN（老公）不受限，可改任何行。
+      if (who === "token") {
+        const owner = (existing && existing.updatedBy && existing.updatedBy !== "待补")
+          ? existing.updatedBy
+          : (BASE_OWNERS[slug] || "");
+        if (owner && owner !== "待补" && updatedBy !== owner) {
+          return err(403, "owner_mismatch",
+            `该产品已由「${owner}」认领，令牌写入的 updatedBy 必须与认领人相同（填「${owner}」）；如需更正认领人，请老公用 PIN 在 App 里改`,
+            { owner });
+        }
+      }
+
+      const entry = Object.assign({}, existing || {}, { updatedBy, via: who });
+      for (const key of Object.keys(opt)) {
+        if (opt[key]) entry[key] = opt[key]; else delete entry[key];
+      }
+      entry.updatedAt = new Date().toISOString();
       overrides[slug] = entry;
       await env.HQ_KV.put("overrides", JSON.stringify(overrides));
+
+      const history = await readJson(env, "history", []);
+      history.unshift({
+        slug,
+        updatedBy,
+        prevUpdatedBy: existing ? (existing.updatedBy || "") : "",
+        prevVersion: existing ? (existing.version || "") : "",
+        version: entry.version || "",
+        via: who,
+        at: entry.updatedAt,
+      });
+      await env.HQ_KV.put("history", JSON.stringify(history.slice(0, HISTORY_MAX)));
+
       return json({ ok: true, slug, entry });
     }
-    return json({ ok: false, error: "not found" }, 404);
+    return err(404, "not_found", "not found");
   },
 };

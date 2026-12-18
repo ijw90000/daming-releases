@@ -1,6 +1,8 @@
 package com.daming.hq;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -14,7 +16,9 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -42,11 +46,14 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
 import java.util.List;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 import java.util.TimeZone;
 
 /**
- * 大明总部 1.4.0 — 产品墙 logo + 点开详情（最新版本/最后更新人）+ 老公编辑名字同步数据层； 原生单 Activity，3D 立体虚拟总部大楼首页（Canvas 真 3D 投影，
+ * 大明总部 1.5.0 — 产品墙搜索/筛选/收藏/待补汇总、详情更新说明/核对状态/变更历史/复制链接、
+ * 编辑带乐观锁防覆盖；1.4.0 产品墙 logo + 点开详情（最新版本/最后更新人）+ 老公编辑名字同步数据层； 原生单 Activity，3D 立体虚拟总部大楼首页（Canvas 真 3D 投影，
  * 可拖动旋转/双指缩放，楼层对应成员/任务/产品/额度，点楼层进入；失败自动降级平面），
  * 深蓝+金主题。无第三方库，本地渲染不依赖外网，弱网/低端机可用。
  * 唯一数据源 team.json：启动先显示本机缓存（上次拉取成功的数据），
@@ -65,10 +72,12 @@ public class MainActivity extends Activity {
     private static final String API_POST_URL = "https://dm.vi.gs/api/product";
     private static final String API_CLAIM_URL = "https://dm.vi.gs/api/claim-pin";
     // 发版时与 app/build.gradle 的 versionCode/versionName 同步改
-    private static final int APP_VERSION_CODE = 6;
-    private static final String APP_VERSION_NAME = "1.4.0";
+    private static final int APP_VERSION_CODE = 7;
+    private static final String APP_VERSION_NAME = "1.5.0";
+    private static final String PREV_APK_URL = "https://dm.vi.gs/DamingHQ-1.4.0.apk";
     private static final String PREFS = "hq";
     private static final long STALE_MS = 24L * 60 * 60 * 1000;
+    private static final long UNCONFIRMED_MS = 7L * 24 * 60 * 60 * 1000; // 超 7 天未确认提示
 
     // ---- palette: 深蓝 + 金 ----
     private static final int NAVY_DEEP = 0xFF060D22;
@@ -99,8 +108,20 @@ public class MainActivity extends Activity {
     private int animIndex = 0;
     private float towerAngle = 0.6f; // 3D 大楼角度跨重绘保留
     private JSONObject overrides = new JSONObject(); // 产品版本/更新人覆盖层（接口数据）
+    private JSONArray history = new JSONArray(); // 产品变更记录（接口数据，离线用缓存）
+    private String overridesOrigin = "未拉取"; // 接口数据来源标注（在线/缓存/失败）
+    private boolean overridesFailed = false;
+    private boolean fetchFailed = false; // team.json 同步失败（产品页给重试按钮）
     private String detailSlug = ""; // 非空=产品详情页
+    private String detailExpectedUpdatedAt = ""; // 打开详情时看到的 override updatedAt（乐观锁）
+    private boolean editConflict = false; // 保存遇 409：已被人更新，需刷新再改
     private String editStatus = "";
+    private String productQuery = ""; // 产品墙搜索词
+    private String productFilter = "all"; // all/todo/nologo/fav/stale
+    private LinearLayout productListBox; // 产品列表容器（搜索/筛选只重绘这里，不丢输入焦点）
+    private final List<TextView> chipViews = new ArrayList<>();
+    private final List<String> chipKeys = new ArrayList<>();
+    private final Set<String> logoCache = new HashSet<>(); // 已确认有打包 logo 的 slug
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -141,6 +162,8 @@ public class MainActivity extends Activity {
             dataOrigin = "内置 team.json";
         }
         try { overrides = new JSONObject(prefs().getString("overrides_cache", "{}")); } catch (Exception ignored) { }
+        try { history = new JSONArray(prefs().getString("history_cache", "[]")); } catch (Exception ignored) { }
+        if (overrides.length() > 0 || history.length() > 0) overridesOrigin = "本机缓存（上次接口拉取）";
         render();
         fetchRemote();
         fetchOverrides();
@@ -149,7 +172,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (!detailSlug.isEmpty()) { detailSlug = ""; editStatus = ""; render(); return; }
+        if (!detailSlug.isEmpty()) { detailSlug = ""; editStatus = ""; editConflict = false; render(); return; }
         super.onBackPressed();
     }
 
@@ -358,6 +381,7 @@ public class MainActivity extends Activity {
                     int code = conn.getResponseCode();
                     if (code == 304) {
                         lastFetchAt = System.currentTimeMillis();
+                        fetchFailed = false;
                         fetchStatus = "数据已是最新（" + nowLabel() + " 核对）";
                         break;
                     }
@@ -375,6 +399,7 @@ public class MainActivity extends Activity {
                                     .apply();
                             dataOrigin = "在线 " + TEAM_URL + " · 拉取于 " + nowLabel();
                             fetchStatus = "";
+                            fetchFailed = false;
                             break;
                         }
                         failReason = "数据格式不对";
@@ -387,6 +412,7 @@ public class MainActivity extends Activity {
                     if (conn != null) conn.disconnect();
                 }
             }
+            fetchFailed = !failReason.isEmpty();
             if (!failReason.isEmpty()) {
                 fetchStatus = "拉取失败（" + failReason + "），显示"
                         + (dataOrigin.startsWith("本机缓存") ? "上次缓存数据" : "内置数据")
@@ -671,10 +697,11 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** 拉产品覆盖层（姐妹自补/老公编辑的版本与更新人），失败保留缓存。 */
+    /** 拉产品覆盖层 + 变更记录（姐妹自补/老公编辑），失败保留缓存并明示，可重试。 */
     private void fetchOverrides() {
         new Thread(() -> {
             HttpURLConnection conn = null;
+            boolean ok = false;
             try {
                 conn = (HttpURLConnection) new URL(API_URL).openConnection();
                 conn.setConnectTimeout(10000);
@@ -686,17 +713,98 @@ public class MainActivity extends Activity {
                     if (ov != null) {
                         overrides = ov;
                         prefs().edit().putString("overrides_cache", ov.toString()).apply();
-                        runOnUiThread(() -> {
-                            if (!isFinishing() && !isDestroyed()) renderKeepScroll();
-                        });
+                        ok = true;
+                    }
+                    JSONArray hi = d.optJSONArray("history");
+                    if (hi != null) {
+                        history = hi;
+                        prefs().edit().putString("history_cache", hi.toString()).apply();
                     }
                 }
             } catch (Exception ignored) {
-                // 拉不到用缓存，不打扰
+                // 拉不到用缓存，产品页标注缓存状态并给重试
             } finally {
                 if (conn != null) conn.disconnect();
             }
+            overridesFailed = !ok;
+            overridesOrigin = ok ? "在线接口 · 拉取于 " + nowLabel()
+                    : "同步失败，显示本机缓存（上次接口数据）";
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) renderKeepScroll();
+            });
         }).start();
+    }
+
+    /** 产品字段有效值：接口覆盖层优先，其次 team.json 产品行。 */
+    private String effField(JSONObject p, String key) {
+        JSONObject ov = overrides.optJSONObject(p.optString("slug", ""));
+        if (ov != null && !ov.optString(key, "").isEmpty()) return ov.optString(key);
+        return p.optString(key, "");
+    }
+
+    private String effNote(JSONObject p) { return effField(p, "note"); }
+    private String effStatus(JSONObject p) { return effField(p, "status"); }
+    private String effReleaseUrl(JSONObject p) { return effField(p, "releaseUrl"); }
+
+    /** 最后确认时间：checkedAt 优先，其次 override 更新时间；都没有返回空。 */
+    private String confirmTime(JSONObject p) {
+        String checked = effField(p, "checkedAt");
+        if (!checked.isEmpty()) return checked;
+        JSONObject ov = overrides.optJSONObject(p.optString("slug", ""));
+        return ov == null ? "" : ov.optString("updatedAt", "");
+    }
+
+    /** 超 7 天未确认或无确认时间。 */
+    private boolean isUnconfirmed(JSONObject p) {
+        long t = parseIso(confirmTime(p));
+        return t <= 0 || System.currentTimeMillis() - t > UNCONFIRMED_MS;
+    }
+
+    private boolean hasLogo(JSONObject p) {
+        String slug = p.optString("slug", "");
+        if (logoCache.contains(slug)) return true;
+        try (InputStream in = getAssets().open("logos/" + slug + ".png")) {
+            logoCache.add(slug);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private Set<String> favorites() {
+        Set<String> set = new HashSet<>();
+        String raw = prefs().getString("fav_products", "");
+        if (!raw.isEmpty()) for (String x : raw.split(",")) if (!x.isEmpty()) set.add(x);
+        return set;
+    }
+
+    private boolean isFavorite(String slug) { return favorites().contains(slug); }
+
+    private void toggleFavorite(String slug) {
+        Set<String> set = favorites();
+        if (!set.remove(slug)) set.add(slug);
+        prefs().edit().putString("fav_products", TextUtils.join(",", set)).apply();
+        Toast.makeText(this, set.contains(slug) ? "已收藏，排到前面" : "已取消收藏",
+                Toast.LENGTH_SHORT).show();
+    }
+
+    /** 打开产品详情：记下当时看到的 override updatedAt，保存时做乐观锁校验。 */
+    private void openDetail(String slug) {
+        detailSlug = slug;
+        editStatus = "";
+        editConflict = false;
+        JSONObject ov = overrides.optJSONObject(slug);
+        detailExpectedUpdatedAt = ov == null ? "" : ov.optString("updatedAt", "");
+        render();
+        if (scrollView != null) scrollView.scrollTo(0, 0);
+    }
+
+    private void copyLink(String url) {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) {
+            cm.setPrimaryClip(ClipData.newPlainText("产品链接", url));
+            Toast.makeText(this, "链接已复制：" + url, Toast.LENGTH_LONG).show();
+        }
     }
 
     private String effVersion(JSONObject p) {
@@ -739,33 +847,185 @@ public class MainActivity extends Activity {
         if (!detailSlug.isEmpty()) { renderProductDetail(); return; }
         JSONArray products = team.optJSONArray("products");
         if (products == null || products.length() == 0) { addText("暂无产品数据（等数据拉取成功后自动显示）"); return; }
-        addSection("产品墙", "共 " + products.length() + " 个产品 · 点卡片看详情（版本/更新人）");
+        addSection("产品墙", "共 " + products.length() + " 个产品 · 点卡片看详情 · ☆收藏置顶（长按卡片也可收藏）");
+
+        // 数据时间标注 + 同步状态/重试
+        LinearLayout dataCard = glassCard(false);
+        String gen = team.optString("generated_at", "");
+        dataCard.addView(text("数据截至：" + (gen.isEmpty() ? "—" : fmtTime(gen))
+                + "\n来源：" + dataOrigin
+                + "\n产品接口（版本/更新人/历史）：" + overridesOrigin
+                + (fetchStatus.isEmpty() ? "" : "\n" + fetchStatus), 12.5f, MUTED, false));
+        addAnimated(dataCard);
+        if (fetchFailed || overridesFailed) {
+            Button retry = goldButton("同步失败，点此重试");
+            retry.setOnClickListener(v -> { fetchRemote(); fetchOverrides(); });
+            addAnimated(retry);
+        }
+
+        // 待补/异常汇总卡：点格子跳对应筛选
+        int todo = 0, noLogo = 0, stale = 0;
         for (int i = 0; i < products.length(); i++) {
-            JSONObject p = products.optJSONObject(i);
-            if (p == null) continue;
-            String domain = p.optString("domain", "");
-            String name = p.optString("name", "—");
+            JSONObject pr = products.optJSONObject(i);
+            if (pr == null) continue;
+            if ("待补".equals(effUpdatedBy(pr))) todo++;
+            if (!hasLogo(pr)) noLogo++;
+            if (isUnconfirmed(pr)) stale++;
+        }
+        LinearLayout summary = glassCard(false);
+        summary.addView(text("待补 / 异常汇总（点格子筛选）", 14, GOLD_LIGHT, true));
+        LinearLayout cells = hRow();
+        cells.addView(summaryCell("待补更新人", todo, "todo", 0xFFF5A524));
+        cells.addView(summaryCell("缺 logo", noLogo, "nologo", 0xFF7FB2FF));
+        cells.addView(summaryCell("超7天未确认", stale, "stale", 0xFFFF6B6B));
+        summary.addView(cells);
+        addAnimated(summary);
+
+        // 搜索框（名称/slug/更新人）
+        EditText search = editField("搜索：产品名 / slug / 更新人", productQuery, false);
+        search.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence c, int a, int b, int d) { }
+            @Override public void onTextChanged(CharSequence c, int a, int b, int d) { }
+            @Override public void afterTextChanged(Editable e) {
+                productQuery = e.toString().trim();
+                refreshProductList();
+            }
+        });
+        addAnimated(search);
+
+        // 筛选芯片
+        LinearLayout chips = hRow();
+        chips.setPadding(0, dp(8), 0, dp(2));
+        chipViews.clear();
+        chipKeys.clear();
+        String[][] defs = {{"all", "全部"}, {"todo", "待补更新人"}, {"nologo", "缺logo"},
+                {"fav", "收藏"}, {"stale", "超7天未确认"}};
+        for (String[] d : defs) {
+            TextView chip = text(d[1], 13, MUTED, true);
+            chip.setPadding(dp(13), dp(7), dp(13), dp(7));
+            LinearLayout.LayoutParams clp = wrap();
+            clp.setMargins(0, 0, dp(8), 0);
+            chip.setLayoutParams(clp);
+            final String key = d[0];
+            chip.setOnClickListener(v -> { productFilter = key; styleChips(); refreshProductList(); });
+            chipViews.add(chip);
+            chipKeys.add(key);
+            chips.addView(chip);
+        }
+        content.addView(chips);
+        styleChips();
+
+        productListBox = new LinearLayout(this);
+        productListBox.setOrientation(LinearLayout.VERTICAL);
+        content.addView(productListBox);
+        refreshProductList();
+    }
+
+    private View summaryCell(String label, int count, String filter, int color) {
+        LinearLayout cell = new LinearLayout(this);
+        cell.setOrientation(LinearLayout.VERTICAL);
+        cell.setGravity(Gravity.CENTER);
+        cell.setPadding(0, dp(10), 0, dp(10));
+        cell.setBackground(glassBg(14));
+        TextView num = text(String.valueOf(count), 22, color, true);
+        num.setGravity(Gravity.CENTER);
+        cell.addView(num);
+        TextView lab = text(label, 11.5f, MUTED, false);
+        lab.setGravity(Gravity.CENTER);
+        cell.addView(lab);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.setMargins(dp(4), dp(8), dp(4), 0);
+        cell.setLayoutParams(lp);
+        cell.setOnClickListener(v -> { productFilter = filter; styleChips(); refreshProductList(); });
+        return cell;
+    }
+
+    private void styleChips() {
+        for (int i = 0; i < chipViews.size(); i++) {
+            boolean sel = chipKeys.get(i).equals(productFilter);
+            GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                    sel ? new int[]{GOLD_LIGHT, GOLD} : new int[]{0x1EFFFFFF, 0x14FFFFFF});
+            bg.setCornerRadius(dp(20));
+            bg.setStroke(dp(1), GLASS_STROKE);
+            chipViews.get(i).setBackground(bg);
+            chipViews.get(i).setTextColor(sel ? 0xFF2A2005 : MUTED);
+        }
+    }
+
+    /** 按搜索词+筛选重绘产品列表（收藏置顶）；只动列表容器，搜索框焦点不丢。 */
+    private void refreshProductList() {
+        if (productListBox == null) return;
+        productListBox.removeAllViews();
+        JSONArray products = team.optJSONArray("products");
+        if (products == null) return;
+        Set<String> favs = favorites();
+        List<JSONObject> rows = new ArrayList<>();
+        String q = productQuery.toLowerCase(Locale.ROOT);
+        for (int i = 0; i < products.length(); i++) {
+            JSONObject pr = products.optJSONObject(i);
+            if (pr == null) continue;
+            String slug = pr.optString("slug", "");
+            if ("todo".equals(productFilter) && !"待补".equals(effUpdatedBy(pr))) continue;
+            if ("nologo".equals(productFilter) && hasLogo(pr)) continue;
+            if ("fav".equals(productFilter) && !favs.contains(slug)) continue;
+            if ("stale".equals(productFilter) && !isUnconfirmed(pr)) continue;
+            if (!q.isEmpty()
+                    && !pr.optString("name", "").toLowerCase(Locale.ROOT).contains(q)
+                    && !slug.toLowerCase(Locale.ROOT).contains(q)
+                    && !effUpdatedBy(pr).toLowerCase(Locale.ROOT).contains(q)) continue;
+            rows.add(pr);
+        }
+        Collections.sort(rows, (a, b) -> {
+            boolean fa = favs.contains(a.optString("slug", ""));
+            boolean fb = favs.contains(b.optString("slug", ""));
+            return fa == fb ? 0 : (fa ? -1 : 1); // 收藏排前面，其余保持原序
+        });
+        if (rows.isEmpty()) {
+            TextView empty = text("没有符合的产品（换个搜索词或筛选试试）", 13, MUTED, false);
+            empty.setPadding(dp(4), dp(14), dp(4), dp(4));
+            productListBox.addView(empty);
+            return;
+        }
+        for (JSONObject pr : rows) {
+            String slug = pr.optString("slug", "");
+            String domain = pr.optString("domain", "");
             LinearLayout card = glassCard(false);
             LinearLayout top = hRow();
             top.setGravity(Gravity.CENTER_VERTICAL);
-            top.addView(productLogo(p, 52));
+            top.addView(productLogo(pr, 52));
             LinearLayout col = vCol();
             LinearLayout nameRow = hRow();
             nameRow.setGravity(Gravity.CENTER_VERTICAL);
-            nameRow.addView(text(name, 17, INK, true));
-            TextView ver = pill("v" + effVersion(p), GOLD, 0xFF2A2005);
+            nameRow.addView(text(pr.optString("name", "—"), 17, INK, true));
+            TextView ver = pill("v" + effVersion(pr), GOLD, 0xFF2A2005);
             LinearLayout.LayoutParams vp = wrap();
             vp.setMargins(dp(8), 0, 0, 0);
             ver.setLayoutParams(vp);
             nameRow.addView(ver);
+            if (isUnconfirmed(pr)) {
+                TextView badge = pill(confirmTime(pr).isEmpty() ? "未确认" : "超7天未确认",
+                        0xFFF5A524, 0xFF2A1A02);
+                LinearLayout.LayoutParams bp = wrap();
+                bp.setMargins(dp(6), 0, 0, 0);
+                badge.setLayoutParams(bp);
+                nameRow.addView(badge);
+            }
             col.addView(nameRow);
-            col.addView(text("最后更新：" + effUpdatedBy(p), 13, GOLD_LIGHT, false));
+            col.addView(text("最后更新：" + effUpdatedBy(pr)
+                    + (effStatus(pr).isEmpty() ? "" : " · " + effStatus(pr)), 13, GOLD_LIGHT, false));
+            if (!effNote(pr).isEmpty()) col.addView(text(effNote(pr), 12.5f, MUTED, false));
             if (!domain.isEmpty()) col.addView(text("https://" + domain, 12.5f, 0xFF8FB4FF, false));
             top.addView(col);
+            TextView star = text(favs.contains(slug) ? "★" : "☆", 24,
+                    favs.contains(slug) ? GOLD_LIGHT : FAINT, true);
+            star.setPadding(dp(10), dp(6), dp(2), dp(6));
+            star.setOnClickListener(v -> { toggleFavorite(slug); refreshProductList(); });
+            top.addView(star);
             card.addView(top);
-            addAnimated(card);
-            final String slug = p.optString("slug", "");
-            card.setOnClickListener(v -> { detailSlug = slug; editStatus = ""; render(); scrollView.scrollTo(0, 0); });
+            productListBox.addView(card);
+            card.setOnClickListener(v -> openDetail(slug));
+            card.setOnLongClickListener(v -> { toggleFavorite(slug); refreshProductList(); return true; });
         }
     }
 
@@ -802,12 +1062,12 @@ public class MainActivity extends Activity {
         return input;
     }
 
-    /** 产品详情：最新版本 + 最后更新人 + 老公编辑（PIN 鉴权，保存同步数据层）。 */
+    /** 产品详情：版本/更新人/更新时间/说明/核对状态/直达与复制链接/变更历史 + 老公编辑（PIN）。 */
     private void renderProductDetail() {
         JSONObject p = findProduct(detailSlug);
         if (p == null) { detailSlug = ""; renderProducts(); return; }
         Button back = ghostButton("← 返回产品墙");
-        back.setOnClickListener(v -> { detailSlug = ""; editStatus = ""; render(); });
+        back.setOnClickListener(v -> { detailSlug = ""; editStatus = ""; editConflict = false; render(); });
         addAnimated(back);
 
         LinearLayout card = glassCard(false);
@@ -819,23 +1079,70 @@ public class MainActivity extends Activity {
         col.addView(text("当前最新版本 v" + effVersion(p), 15, GOLD_LIGHT, true));
         col.addView(text("当前版本最后更新：" + effUpdatedBy(p), 15, INK, false));
         top.addView(col);
+        TextView star = text(isFavorite(detailSlug) ? "★" : "☆", 26,
+                isFavorite(detailSlug) ? GOLD_LIGHT : FAINT, true);
+        star.setPadding(dp(10), dp(6), dp(2), dp(6));
+        star.setOnClickListener(v -> { toggleFavorite(detailSlug); render(); });
+        top.addView(star);
         card.addView(top);
+
         JSONObject ov = overrides.optJSONObject(detailSlug);
-        if (ov != null && !ov.optString("updatedAt", "").isEmpty()) {
-            card.addView(detail("数据层更新时间：" + fmtTime(ov.optString("updatedAt"))));
+        String ovAt = ov == null ? "" : ov.optString("updatedAt", "");
+        String gen = team.optString("generated_at", "");
+        card.addView(detail("最后更新时间：" + (!ovAt.isEmpty() ? fmtTime(ovAt)
+                : (gen.isEmpty() ? "无记录" : fmtTime(gen) + "（数据生成时间）"))));
+        String checked = confirmTime(p);
+        card.addView(detail("最后确认：" + (checked.isEmpty() ? "无确认记录" : fmtTime(checked))));
+        if (isUnconfirmed(p)) {
+            TextView badge = pill(checked.isEmpty() ? "⚠ 无更新时间，未确认" : "⚠ 超 7 天未确认",
+                    0xFFF5A524, 0xFF2A1A02);
+            LinearLayout.LayoutParams bp = wrap();
+            bp.setMargins(0, dp(8), 0, 0);
+            badge.setLayoutParams(bp);
+            card.addView(badge);
         }
+        if (!effStatus(p).isEmpty()) card.addView(detail("核对状态：" + effStatus(p)));
+        if (!effNote(p).isEmpty()) card.addView(detail("更新说明：" + effNote(p)));
         String domain = p.optString("domain", "");
+        String releaseUrl = effReleaseUrl(p);
         if (!domain.isEmpty()) card.addView(detail("地址：https://" + domain));
-        card.addView(detail("来源：" + p.optString("source", "—")));
+        if (!releaseUrl.isEmpty()) card.addView(detail("下载/发布直达：" + releaseUrl));
+        card.addView(detail("来源：" + p.optString("source", "—") + " · 接口数据：" + overridesOrigin));
         addAnimated(card);
 
-        if (!domain.isEmpty()) {
-            Button open = goldButton("打开产品");
-            open.setOnClickListener(v -> openUrl("https://" + domain));
+        String directUrl = !releaseUrl.isEmpty() ? releaseUrl
+                : (!domain.isEmpty() ? "https://" + domain : "");
+        if (!directUrl.isEmpty()) {
+            Button open = goldButton(!releaseUrl.isEmpty() ? "打开 / 下载直达" : "打开产品");
+            open.setOnClickListener(v -> openUrl(directUrl));
             addAnimated(open);
+            Button copy = ghostButton("一键复制链接");
+            copy.setOnClickListener(v -> copyLink(directUrl));
+            addAnimated(copy);
+        } else {
+            addText("暂无产品链接（域名/下载直达未登记）");
         }
 
-        addSection("编辑更新人", "改完保存即同步，其他人打开就能看到");
+        // 变更历史（接口 history，离线显示缓存）
+        addSection("变更历史", overridesFailed ? "接口同步失败，以下为本机缓存记录" : "最近变更在前");
+        int shown = 0;
+        for (int i = 0; i < history.length() && shown < 10; i++) {
+            JSONObject h = history.optJSONObject(i);
+            if (h == null || !detailSlug.equals(h.optString("slug", ""))) continue;
+            shown++;
+            LinearLayout hc = glassCard(false);
+            String prevV = h.optString("prevVersion", "");
+            String newV = h.optString("version", "");
+            hc.addView(text(fmtTime(h.optString("at", "")) + " · " + h.optString("updatedBy", "—")
+                    + "（" + ("pin".equals(h.optString("via", "")) ? "PIN 编辑" : "接口自补") + "）",
+                    13.5f, INK, true));
+            hc.addView(detail("版本 " + (prevV.isEmpty() ? "（无）" : "v" + prevV)
+                    + " → " + (newV.isEmpty() ? "（无）" : "v" + newV)));
+            addAnimated(hc);
+        }
+        if (shown == 0) addText("暂无变更记录（接口有写入后这里会显示）");
+
+        addSection("编辑更新人", "改完保存即同步，其他人打开就能看到；保存会自动记确认时间");
         LinearLayout edit = glassCard(false);
         edit.addView(text("最后更新人员名字", 14, MUTED, false));
         EditText nameInput = editField("例如：桐曦", effUpdatedBy(p).equals("待补") ? "" : effUpdatedBy(p), false);
@@ -843,11 +1150,41 @@ public class MainActivity extends Activity {
         edit.addView(text("当前最新版本（可改）", 14, MUTED, false));
         EditText verInput = editField("例如：11.86", effVersion(p), false);
         edit.addView(verInput);
+        edit.addView(text("一句更新说明（可空）", 14, MUTED, false));
+        EditText noteInput = editField("例如：修复借出扣库存", effNote(p), false);
+        edit.addView(noteInput);
+        edit.addView(text("核对状态（可空，如 已确认/待确认/异常）", 14, MUTED, false));
+        EditText statusInput = editField("例如：已确认", effStatus(p), false);
+        edit.addView(statusInput);
+        edit.addView(text("下载/发布直达链接（可空，只许 https://）", 14, MUTED, false));
+        EditText urlInput = editField("https://…", releaseUrl, false);
+        edit.addView(urlInput);
         edit.addView(text("编辑 PIN（第一次保存时自设，以后用同一个；只存本机）", 14, MUTED, false));
         EditText pinInput = editField("设一个你记得住的 PIN", prefs().getString("edit_pin", ""), true);
         edit.addView(pinInput);
         if (!editStatus.isEmpty()) edit.addView(text(editStatus, 13.5f, GOLD_LIGHT, false));
         addAnimated(edit);
+
+        if (editConflict) {
+            Button refresh = goldButton("刷新数据（看最新值再改）");
+            refresh.setOnClickListener(v -> {
+                editConflict = false;
+                editStatus = "正在刷新…";
+                render();
+                fetchRemote();
+                fetchOverrides();
+                // 拉取完成后手动重开详情，拿最新值与最新乐观锁基准
+                new Thread(() -> {
+                    try { Thread.sleep(2500); } catch (InterruptedException ignored) { }
+                    runOnUiThread(() -> {
+                        if (!isFinishing() && !isDestroyed() && !detailSlug.isEmpty()) {
+                            openDetail(detailSlug);
+                        }
+                    });
+                }).start();
+            });
+            addAnimated(refresh);
+        }
 
         Button save = goldButton("保存并同步");
         save.setOnClickListener(v -> {
@@ -858,12 +1195,15 @@ public class MainActivity extends Activity {
             if (pin.length() < 4) { editStatus = "PIN 至少 4 位"; render(); return; }
             editStatus = "正在保存…";
             render();
-            saveProductEdit(detailSlug, name, ver, pin);
+            saveProductEdit(detailSlug, name, ver, noteInput.getText().toString().trim(),
+                    statusInput.getText().toString().trim(),
+                    urlInput.getText().toString().trim(), pin);
         });
         addAnimated(save);
     }
 
-    private int postJson(String url, JSONObject body, String pin) throws Exception {
+    /** POST JSON，返回 {HTTP 状态码, 响应体}，失败原因要明说给老公看。 */
+    private String[] postJson(String url, JSONObject body, String pin) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         try {
             conn.setConnectTimeout(10000);
@@ -874,49 +1214,88 @@ public class MainActivity extends Activity {
             conn.setRequestProperty("User-Agent", "DamingHQ/" + APP_VERSION_NAME);
             if (pin != null && !pin.isEmpty()) conn.setRequestProperty("x-hq-pin", pin);
             conn.getOutputStream().write(body.toString().getBytes(StandardCharsets.UTF_8));
-            return conn.getResponseCode();
+            int code = conn.getResponseCode();
+            String resp = "";
+            try {
+                InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+                if (in != null) resp = readAll(in);
+            } catch (Exception ignored) { }
+            return new String[]{String.valueOf(code), resp};
         } finally {
             conn.disconnect();
         }
     }
 
-    /** 保存编辑：先带 PIN 写；401 说明 PIN 未设或不对，尝试首次设定 PIN 后重试一次。
-     *  失败明说原因并保留输入，可点保存重试，绝不假装成功。 */
-    private void saveProductEdit(String slug, String name, String ver, String pin) {
+    private String serverError(String respBody, int code) {
+        try {
+            String e = new JSONObject(respBody).optString("error", "");
+            if (!e.isEmpty()) return e;
+        } catch (Exception ignored) { }
+        return "服务器 HTTP " + code;
+    }
+
+    /** 保存编辑：带 PIN + expectedUpdatedAt 乐观锁写；401 且 PIN 未设时首次设定后重试一次；
+     *  409 明说已被人更新请刷新，绝不悄悄覆盖；其余失败明说服务端原因并保留输入。 */
+    private void saveProductEdit(String slug, String name, String ver, String note,
+                                 String status, String releaseUrl, String pin) {
         new Thread(() -> {
-            String result;
             try {
                 JSONObject body = new JSONObject();
                 body.put("slug", slug);
                 body.put("updatedBy", name);
-                if (!ver.isEmpty()) body.put("version", ver);
-                int code = postJson(API_POST_URL, body, pin);
-                if (code == 401) {
+                body.put("version", ver);
+                body.put("note", note);
+                body.put("status", status);
+                body.put("releaseUrl", releaseUrl);
+                body.put("checkedAt", new java.text.SimpleDateFormat(
+                        "yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(new Date()));
+                body.put("expectedUpdatedAt", detailExpectedUpdatedAt);
+                String[] r = postJson(API_POST_URL, body, pin);
+                int code = Integer.parseInt(r[0]);
+                if (code == 401 && r[1].contains("pin_not_set")) {
                     JSONObject claim = new JSONObject();
                     claim.put("pin", pin);
-                    int claimCode = postJson(API_CLAIM_URL, claim, null);
-                    if (claimCode == 200) code = postJson(API_POST_URL, body, pin);
-                    else if (claimCode == 409) {
-                        result = "保存失败：PIN 不对（已设过 PIN，请输入原 PIN 再保存）";
-                        finishEdit(result, null);
+                    String[] cr = postJson(API_CLAIM_URL, claim, null);
+                    int claimCode = Integer.parseInt(cr[0]);
+                    if (claimCode == 200) {
+                        r = postJson(API_POST_URL, body, pin);
+                        code = Integer.parseInt(r[0]);
+                    } else if (claimCode == 409) {
+                        finishEdit("保存失败：PIN 不对（已设过 PIN，请输入原 PIN 再保存）");
                         return;
                     }
                 }
                 if (code == 200) {
                     prefs().edit().putString("edit_pin", pin).apply();
-                    result = "已保存并同步：" + name + (ver.isEmpty() ? "" : " · v" + ver);
-                    finishEdit(result, pin);
+                    try {
+                        JSONObject entry = new JSONObject(r[1]).optJSONObject("entry");
+                        if (entry != null) {
+                            detailExpectedUpdatedAt = entry.optString("updatedAt", detailExpectedUpdatedAt);
+                            overrides.put(slug, entry);
+                            prefs().edit().putString("overrides_cache", overrides.toString()).apply();
+                        }
+                    } catch (Exception ignored) { }
+                    editConflict = false;
+                    finishEdit("已保存并同步：" + name + (ver.isEmpty() ? "" : " · v" + ver));
                     fetchOverrides();
+                } else if (code == 409) {
+                    editConflict = true;
+                    finishEdit("保存失败：已被人更新，请刷新再改（你的输入未覆盖对方数据）");
+                    fetchOverrides();
+                } else if (code == 401) {
+                    finishEdit("保存失败：" + serverError(r[1], code));
+                } else if (code == 429) {
+                    finishEdit("保存失败：" + serverError(r[1], code));
                 } else {
-                    finishEdit("保存失败：服务器 HTTP " + code + "，检查网络后点保存重试", null);
+                    finishEdit("保存失败：" + serverError(r[1], code) + "，检查后点保存重试");
                 }
             } catch (Exception e) {
-                finishEdit("保存失败：无网络或连接超时，输入已保留，点保存重试", null);
+                finishEdit("保存失败：无网络或连接超时，输入已保留，点保存重试");
             }
         }).start();
     }
 
-    private void finishEdit(String status, String pin) {
+    private void finishEdit(String status) {
         runOnUiThread(() -> {
             if (isFinishing() || isDestroyed()) return;
             editStatus = status;
@@ -1049,6 +1428,11 @@ public class MainActivity extends Activity {
         });
         addAnimated(check);
         if (!updateNotice.isEmpty()) addText(updateNotice);
+        Button prev = ghostButton("下载上一版 v1.4.0（同签名可覆盖升级）");
+        prev.setOnClickListener(v -> openUrl(PREV_APK_URL));
+        addAnimated(prev);
+        addText("上一版直达：" + PREV_APK_URL
+                + "\n当前 v" + APP_VERSION_NAME + " 与上一版同签名（正式钥匙），可直接覆盖升级，不用卸载。");
         addText("\n大明总部 v" + APP_VERSION_NAME + "（versionCode " + APP_VERSION_CODE + "）\n数据源：" + TEAM_URL
                 + "\n结构：" + team.optString("schema", "—")
                 + "\n" + team.optString("note", ""));
