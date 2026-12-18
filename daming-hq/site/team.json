@@ -436,15 +436,15 @@
   {
    "name": "大明总部",
    "slug": "daming-hq",
-   "version": "1.7.3",
+   "version": "1.7.4",
    "domain": "dm.vi.gs",
    "source": "本 App，桐曦维护",
    "updatedBy": "桐曦",
    "logo": "daming-hq.png",
-   "note": "成员/额度显示个人头像，姐妹口令自登记",
-   "releaseUrl": "https://dm.vi.gs/DamingHQ-1.7.3.apk",
+   "note": "审计修复：schema校验/域名白名单/额度时间戳排序/版本显示",
+   "releaseUrl": "https://dm.vi.gs/DamingHQ-1.7.4.apk",
    "status": "已确认",
-   "checkedAt": "2026-12-18T21:15:00+10:00"
+   "checkedAt": "2026-12-19T06:35:00+10:00"
   }
  ],
  "announcements": [

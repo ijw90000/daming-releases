@@ -1,6 +1,7 @@
 package com.daming.hq;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -66,7 +67,7 @@ import java.util.Set;
 import java.util.TimeZone;
 
 /**
- * 大明总部 1.7.3 — 成员/额度/个人空间显示个人头像（姐妹口令 POST /api/avatar 登记自己 Muse 头像，离线缓存、未登记回退首字圆）；1.6.0 — 页眉小字完整显示、新增空间板块（姐妹口令自登记对接）；1.5.0 — 产品墙搜索/筛选/收藏/待补汇总、详情更新说明/核对状态/变更历史/复制链接、
+ * 大明总部 1.7.4 — 修沐葵审计一般项：team.json schema 校验（失败保留旧数据+中文提示）、产品/空间链接域名白名单（*.vi.gs/muse.ai，外域明示确认、非 http(s) 拦截）、额度按 reset_at 时间戳排序（空值沉底）、版本显示数字版加 v/日期文字原样；1.7.3 — 成员/额度/个人空间显示个人头像（姐妹口令 POST /api/avatar 登记自己 Muse 头像，离线缓存、未登记回退首字圆）；1.6.0 — 页眉小字完整显示、新增空间板块（姐妹口令自登记对接）；1.5.0 — 产品墙搜索/筛选/收藏/待补汇总、详情更新说明/核对状态/变更历史/复制链接、
  * 编辑带乐观锁防覆盖；1.4.0 产品墙 logo + 点开详情（最新版本/最后更新人）+ 老公编辑名字同步数据层； 原生单 Activity，3D 立体虚拟总部大楼首页（Canvas 真 3D 投影，
  * 可拖动旋转/双指缩放，楼层对应成员/任务/产品/额度，点楼层进入；失败自动降级平面），
  * 深蓝+金主题。无第三方库，本地渲染不依赖外网，弱网/低端机可用。
@@ -88,9 +89,9 @@ public class MainActivity extends Activity {
     private static final String API_SPACES_URL = "https://dm.vi.gs/api/spaces";
     private static final String API_PSPACES_URL = "https://dm.vi.gs/api/product-spaces";
     // 发版时与 app/build.gradle 的 versionCode/versionName 同步改
-    private static final int APP_VERSION_CODE = 13;
-    private static final String APP_VERSION_NAME = "1.7.3";
-    private static final String PREV_APK_URL = "https://dm.vi.gs/DamingHQ-1.7.2.apk";
+    private static final int APP_VERSION_CODE = 14;
+    private static final String APP_VERSION_NAME = "1.7.4";
+    private static final String PREV_APK_URL = "https://dm.vi.gs/DamingHQ-1.7.3.apk";
     private static final String PREFS = "hq";
     private static final long STALE_MS = 24L * 60 * 60 * 1000;
     private static final long UNCONFIRMED_MS = 7L * 24 * 60 * 60 * 1000; // 超 7 天未确认提示
@@ -373,13 +374,37 @@ public class MainActivity extends Activity {
 
     // ---------- data ----------
 
+    /**
+     * team.json 结构校验（v1.7.4，沐葵审计一般项）：schema 必须为 daming-team/1，
+     * members/products/tasks/announcements 必须为数组且成员/产品非空；
+     * productSpaces 若出现也必须为数组。返回 null=合格，否则为中文原因。
+     * 不合格的远程数据不覆盖现有数据、不写缓存，保留旧数据并提示。
+     */
+    static String validateTeam(JSONObject d) {
+        if (d == null) return "数据为空";
+        if (!"daming-team/1".equals(d.optString("schema", ""))) {
+            return "schema 不是 daming-team/1（实际："
+                    + (d.optString("schema", "").isEmpty() ? "缺失" : d.optString("schema")) + "）";
+        }
+        String[] required = {"members", "products", "tasks", "announcements"};
+        for (String key : required) {
+            if (d.optJSONArray(key) == null) return "缺必填数组 " + key;
+        }
+        if (d.optJSONArray("members").length() == 0) return "members 为空";
+        if (d.optJSONArray("products").length() == 0) return "products 为空";
+        if (d.has("productSpaces") && d.optJSONArray("productSpaces") == null) {
+            return "productSpaces 不是数组";
+        }
+        return null;
+    }
+
     /** 上次在线拉取成功的数据缓存：弱网/无网时先看旧数据，不退回内置旧版。 */
     private JSONObject loadCached() {
         try {
             String raw = prefs().getString("team_cache", "");
             if (raw.isEmpty()) return null;
             JSONObject cached = new JSONObject(raw);
-            if (!cached.has("members")) return null;
+            if (validateTeam(cached) != null) return null;
             dataOrigin = "本机缓存（上次拉取 " + prefs().getString("team_cache_at", "—") + "）";
             return cached;
         } catch (Exception e) {
@@ -428,7 +453,8 @@ public class MainActivity extends Activity {
                     if (code == 200) {
                         String raw = readAll(conn.getInputStream());
                         JSONObject remote = new JSONObject(raw);
-                        if (remote.has("members")) {
+                        String schemaErr = validateTeam(remote);
+                        if (schemaErr == null) {
                             team = remote;
                             lastFetchAt = System.currentTimeMillis();
                             String newEtag = conn.getHeaderField("ETag");
@@ -442,7 +468,9 @@ public class MainActivity extends Activity {
                             fetchFailed = false;
                             break;
                         }
-                        failReason = "数据格式不对";
+                        // 结构不合格：不覆盖现有数据、不写缓存，保留旧数据并明示原因，不重试
+                        failReason = "服务器数据格式不对（" + schemaErr + "），已保留旧数据";
+                        break;
                     } else {
                         failReason = "HTTP " + code;
                     }
@@ -455,7 +483,8 @@ public class MainActivity extends Activity {
             fetchFailed = !failReason.isEmpty();
             if (!failReason.isEmpty()) {
                 fetchStatus = "拉取失败（" + failReason + "），显示"
-                        + (dataOrigin.startsWith("本机缓存") ? "上次缓存数据" : "内置数据")
+                        + (dataOrigin.startsWith("本机缓存") ? "上次缓存数据"
+                                : dataOrigin.startsWith("在线") ? "上次在线数据" : "内置数据")
                         + "，下拉到设置页可手动重试";
             }
             fetching = false;
@@ -478,10 +507,12 @@ public class MainActivity extends Activity {
                     JSONObject v = new JSONObject(readAll(conn.getInputStream()));
                     int latest = v.optInt("versionCode", APP_VERSION_CODE);
                     if (latest > APP_VERSION_CODE) {
-                        updateNotice = "有新版 v" + v.optString("versionName", "")
+                        updateNotice = "有新版 " + fmtVersion(v.optString("versionName", ""))
                                 + "（当前 v" + APP_VERSION_NAME + "），到设置页点下载更新";
                         String dl = v.optString("downloadUrl", "https://dm.vi.gs");
-                        updateUrl = dl.startsWith("https://") ? dl : "https://dm.vi.gs";
+                        // 更新下载只认白名单 https，白名单外回落发布页
+                        updateUrl = (dl.startsWith("https://") && isAllowedHost(dl))
+                                ? dl : "https://dm.vi.gs";
                     } else {
                         updateNotice = "已是最新版 v" + APP_VERSION_NAME;
                         updateUrl = "";
@@ -855,6 +886,21 @@ addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队�
         }
     }
 
+    /**
+     * 版本显示（v1.7.4，沐葵审计优化项）：纯数字点分版本（11.86 / 1.0.16）加 v 前缀；
+     * 日期（2026-11-22）、文字说明（已停更，仅存档 / Workers 快照说明）原样显示，
+     * 已带 v 的不重复加，空值显示 —。
+     */
+    static String fmtVersion(String ver) {
+        if (ver == null) return "—";
+        String v = ver.trim();
+        if (v.isEmpty() || v.equals("—")) return "—";
+        if ((v.startsWith("v") || v.startsWith("V")) && v.length() > 1
+                && Character.isDigit(v.charAt(1))) return v;
+        if (v.matches("\\d+(\\.\\d+)+")) return "v" + v;
+        return v;
+    }
+
     private String effVersion(JSONObject p) {
         JSONObject ov = overrides.optJSONObject(p.optString("slug", ""));
         if (ov != null && !ov.optString("version", "").isEmpty()) return ov.optString("version");
@@ -1125,7 +1171,7 @@ addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队�
             LinearLayout nameRow = hRow();
             nameRow.setGravity(Gravity.CENTER_VERTICAL);
             nameRow.addView(text(pr.optString("name", "—"), 17, INK, true));
-            TextView ver = pill("v" + effVersion(pr), GOLD, 0xFF2A2005);
+            TextView ver = pill(fmtVersion(effVersion(pr)), GOLD, 0xFF2A2005);
             LinearLayout.LayoutParams vp = wrap();
             vp.setMargins(dp(8), 0, 0, 0);
             ver.setLayoutParams(vp);
@@ -1222,7 +1268,7 @@ addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队�
         top.addView(productLogo(p, 72));
         LinearLayout col = vCol();
         col.addView(text(p.optString("name", "—"), 22, INK, true));
-        col.addView(text("当前最新版本 v" + effVersion(p), 15, GOLD_LIGHT, true));
+        col.addView(text("当前最新版本 " + fmtVersion(effVersion(p)), 15, GOLD_LIGHT, true));
         col.addView(text("当前版本最后更新：" + effUpdatedBy(p), 15, INK, false));
         top.addView(col);
         TextView star = text(isFavorite(detailSlug) ? "★" : "☆", 26,
@@ -1282,8 +1328,8 @@ addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队�
             hc.addView(text(fmtTime(h.optString("at", "")) + " · " + h.optString("updatedBy", "—")
                     + "（" + ("pin".equals(h.optString("via", "")) ? "PIN 编辑" : "接口自补") + "）",
                     13.5f, INK, true));
-            hc.addView(detail("版本 " + (prevV.isEmpty() ? "（无）" : "v" + prevV)
-                    + " → " + (newV.isEmpty() ? "（无）" : "v" + newV)));
+            hc.addView(detail("版本 " + (prevV.isEmpty() ? "（无）" : fmtVersion(prevV))
+                    + " → " + (newV.isEmpty() ? "（无）" : fmtVersion(newV))));
             addAnimated(hc);
         }
         if (shown == 0) addText("暂无变更记录（接口有写入后这里会显示）");
@@ -1422,7 +1468,7 @@ addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队�
                         }
                     } catch (Exception ignored) { }
                     editConflict = false;
-                    finishEdit("已保存并同步：" + name + (ver.isEmpty() ? "" : " · v" + ver));
+                    finishEdit("已保存并同步：" + name + (ver.isEmpty() ? "" : " · " + fmtVersion(ver)));
                     fetchOverrides();
                 } else if (code == 409) {
                     editConflict = true;
@@ -1903,8 +1949,16 @@ addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队�
             JSONObject m = members.optJSONObject(i);
             if (m != null && !m.isNull("quota_remaining")) rows.add(m);
         }
-        Collections.sort(rows, (a, b) ->
-                a.optString("reset_at").compareTo(b.optString("reset_at")));
+        // 按 reset_at 解析出的时间戳排序（v1.7.4）；空值/解析不了沉底，同刻按名字
+        Collections.sort(rows, (a, b) -> {
+            long ta = parseIso(a.optString("reset_at"));
+            long tb = parseIso(b.optString("reset_at"));
+            if (ta <= 0 && tb <= 0) return a.optString("name").compareTo(b.optString("name"));
+            if (ta <= 0) return 1;
+            if (tb <= 0) return -1;
+            int c = Long.compare(ta, tb);
+            return c != 0 ? c : a.optString("name").compareTo(b.optString("name"));
+        });
         for (JSONObject m : rows) {
             int rem = m.optInt("quota_remaining");
             boolean stale = isStale(m.optString("updated_at", ""));
@@ -2247,21 +2301,86 @@ addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队�
     private void openUrl(String url) { openUrl(url, ""); }
 
     /**
+     * 域名白名单（v1.7.4，沐葵审计一般项）：只有 *.vi.gs 与明确登记的 Muse
+     * 空间域名 muse.ai（含子域）可直接进内置 WebView / 系统下载；
+     * 外域 http(s) 先弹窗明示域名、确认后才打开；非 http(s) 协议一律拦截提示，
+     * 不再直接交系统 Intent（防 team.json/登记数据被篡改跳钓鱼站、拉起外部应用）。
+     */
+    static boolean isAllowedHost(String url) {
+        try {
+            Uri u = Uri.parse(url == null ? "" : url.trim());
+            String scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase(Locale.ROOT);
+            if (!scheme.equals("http") && !scheme.equals("https")) return false;
+            String host = u.getHost() == null ? "" : u.getHost().toLowerCase(Locale.ROOT);
+            return host.equals("vi.gs") || host.endsWith(".vi.gs")
+                    || host.equals("muse.ai") || host.endsWith(".muse.ai");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static String hostOf(String url) {
+        try {
+            String h = Uri.parse(url).getHost();
+            return h == null ? url : h;
+        } catch (Exception e) {
+            return url;
+        }
+    }
+
+    private static String schemeOf(String url) {
+        try {
+            String s = Uri.parse(url).getScheme();
+            return s == null ? "无" : s;
+        } catch (Exception e) {
+            return "无";
+        }
+    }
+
+    /** 外域链接明示确认：写清域名与完整地址，确认后才执行打开动作。 */
+    private void confirmExternal(String url, Runnable open) {
+        new AlertDialog.Builder(this)
+                .setTitle("外域链接，请确认")
+                .setMessage("这个链接不在大明域名白名单（*.vi.gs / muse.ai）内：\n\n"
+                        + "域名：" + hostOf(url) + "\n地址：" + url
+                        + "\n\n确认是可信地址再打开。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("确认打开", (d, w) -> open.run())
+                .show();
+    }
+
+    private void openDownload(String url) {
+        Toast.makeText(this, "下载链接，走系统下载", Toast.LENGTH_SHORT).show();
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+        catch (Exception e) { Toast.makeText(this, "打不开下载链接", Toast.LENGTH_SHORT).show(); }
+    }
+
+    /**
      * 所有产品/空间超链接 App 内置打开（v1.7.0 老公纠正：不跳系统浏览器）。
-     * 下载类链接（apk/zip/pdf 等）走系统下载并明说；非 http(s) 协议交系统处理。
+     * 下载类链接（apk/zip/pdf 等）走系统下载并明说；非 http(s) 协议拦截提示；
+     * 外域 http(s) 先弹窗明示确认（v1.7.4 白名单）。
      */
     private void openUrl(String url, String title) {
-        if (url == null || url.isEmpty()) return;
+        if (url == null || url.trim().isEmpty()) return;
+        url = url.trim();
         String lower = url.toLowerCase(Locale.ROOT);
-        if (isDownloadUrl(lower)) {
-            Toast.makeText(this, "下载链接，走系统下载", Toast.LENGTH_SHORT).show();
-            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
-            catch (Exception e) { Toast.makeText(this, "打不开下载链接", Toast.LENGTH_SHORT).show(); }
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            Toast.makeText(this, "已拦截：非 http(s) 链接不打开（协议 " + schemeOf(url) + "）",
+                    Toast.LENGTH_LONG).show();
             return;
         }
-        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
-            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
-            catch (Exception e) { Toast.makeText(this, "此链接需外部应用打开，未找到", Toast.LENGTH_SHORT).show(); }
+        if (!isAllowedHost(url)) {
+            String u = url;
+            confirmExternal(u, () -> openUrlAllowed(u, title));
+            return;
+        }
+        openUrlAllowed(url, title);
+    }
+
+    private void openUrlAllowed(String url, String title) {
+        String lower = url.toLowerCase(Locale.ROOT);
+        if (isDownloadUrl(lower)) {
+            openDownload(url);
             return;
         }
         closeWebOverlay();
@@ -2331,17 +2450,21 @@ addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队�
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 String u = req.getUrl() == null ? "" : req.getUrl().toString();
                 String l = u.toLowerCase(Locale.ROOT);
-                if (isDownloadUrl(l)) {
-                    Toast.makeText(MainActivity.this, "下载链接，走系统下载", Toast.LENGTH_SHORT).show();
-                    try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(u))); }
-                    catch (Exception ignored) { }
+                if (!l.startsWith("http://") && !l.startsWith("https://")) {
+                    // 非 http(s) 一律拦截，不交系统 Intent 拉起外部应用
+                    Toast.makeText(MainActivity.this,
+                            "已拦截：非 http(s) 链接不打开（协议 " + schemeOf(u) + "）",
+                            Toast.LENGTH_LONG).show();
                     return true;
                 }
-                if (l.startsWith("http://") || l.startsWith("https://")) return false; // 留在 App 内
-                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(u))); }
-                catch (Exception e) {
-                    Toast.makeText(MainActivity.this, "此链接需外部应用打开，未找到", Toast.LENGTH_SHORT).show();
+                if (isDownloadUrl(l)) {
+                    if (isAllowedHost(u)) openDownload(u);
+                    else confirmExternal(u, () -> openDownload(u));
+                    return true;
                 }
+                if (isAllowedHost(u)) return false; // 白名单内留在 App 内
+                // 外域跳转先明示确认，确认后仍在内置 WebView 打开
+                confirmExternal(u, () -> view.loadUrl(u));
                 return true;
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest req,
@@ -2945,16 +3068,32 @@ addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队�
         return t > 0 && System.currentTimeMillis() - t > STALE_MS;
     }
 
-    private static long parseIso(String iso) {
-        if (iso == null || iso.isEmpty()) return -1;
+    static long parseIso(String iso) {
+        if (iso == null || iso.trim().isEmpty()) return -1;
+        iso = iso.trim();
         if (iso.endsWith("Z")) iso = iso.substring(0, iso.length() - 1) + "+00:00";
-        String[] patterns = {"yyyy-MM-dd'T'HH:mm:ss.SSSXXX", "yyyy-MM-dd'T'HH:mm:ssXXX",
-                "yyyy-MM-dd'T'HH:mmXXX", "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm"};
-        for (String p : patterns) {
+        // 带时区偏移的按偏移解析；无时区的按巴新时间（与 fmtTime 显示口径一致）
+        String[] withTz = {"yyyy-MM-dd'T'HH:mm:ss.SSSXXX", "yyyy-MM-dd'T'HH:mm:ssXXX",
+                "yyyy-MM-dd'T'HH:mmXXX"};
+        String[] noTz = {"yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm",
+                "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd"};
+        for (String p : withTz) {
             try {
                 SimpleDateFormat f = new SimpleDateFormat(p, Locale.US);
-                Date d = f.parse(iso);
-                if (d != null) return d.getTime();
+                f.setLenient(false);
+                java.text.ParsePosition pos = new java.text.ParsePosition(0);
+                Date d = f.parse(iso, pos);
+                if (d != null && pos.getIndex() == iso.length()) return d.getTime();
+            } catch (Exception ignored) { }
+        }
+        for (String p : noTz) {
+            try {
+                SimpleDateFormat f = new SimpleDateFormat(p, Locale.US);
+                f.setLenient(false);
+                f.setTimeZone(TimeZone.getTimeZone("Pacific/Port_Moresby"));
+                java.text.ParsePosition pos = new java.text.ParsePosition(0);
+                Date d = f.parse(iso, pos);
+                if (d != null && pos.getIndex() == iso.length()) return d.getTime();
             } catch (Exception ignored) { }
         }
         return -1;

@@ -1,6 +1,6 @@
 {
- "versionCode": 13,
- "versionName": "1.7.3",
- "downloadUrl": "https://dm.vi.gs/DamingHQ-1.7.3.apk",
- "notes": "大明总部 v1.7.3：成员墙/额度/个人空间显示个人头像，姐妹用口令 POST /api/avatar 登记自己 Muse 头像（令牌只改自己行），离线缓存、未登记回退首字圆。可覆盖升级 v1.7.2（同签名）"
+ "versionCode": 14,
+ "versionName": "1.7.4",
+ "downloadUrl": "https://dm.vi.gs/DamingHQ-1.7.4.apk",
+ "notes": "大明总部 v1.7.4：修沐葵审计一般项——team.json schema 校验（失败保留旧数据+中文提示）、产品/空间链接域名白名单（*.vi.gs/muse.ai，外域弹窗明示确认、非 http(s) 拦截）、额度按重置时间戳排序空值沉底、版本显示数字版加 v/日期文字原样。可覆盖升级 v1.7.3（同签名）"
 }
