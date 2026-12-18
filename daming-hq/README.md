@@ -6,6 +6,7 @@
 弱网：失败自动重试、ETag 条件请求省流量、回前台超 5 分钟自动刷新。
 证据链：每条数据展示来源与更新时间；任务占用锁：长按标记、带时间戳、只存本机；新鲜度标灰：超 24 小时未更新灰显。
 
+- 版本 1.7.0 / versionCode 10：所有产品/空间超链接 App 内置 WebView 打开（返回/标题/刷新/复制/弱网提示，下载类 apk/zip/pdf 走系统下载并明说）；空间板块纠正为产品空间（team.json productSpaces 19 个：16 产品站点 + 验证码查询/Xmeta 藏品监控待登记链接 + 桐曦相册），个人空间保留下方；接口新增 POST /api/product-space + GET /api/product-spaces（令牌只能改自己认领行）。
 - 版本 1.6.0 / versionCode 8：页眉数据源小字四行完整显示（修固定高度截断第4行）；新增空间板块（底部导航7页签），17位成员 Muse 空间对接（team.json space 字段打底，接口覆盖层优先），点卡片打开、长按复制；接口新增 POST /api/space + GET /api/spaces，姐妹用口令（x-hq-token，令牌存私有仓 ai-team/hq-product-token.md）只能登记自己那行，PIN 不受限。实查空间：11个200、奕晗/昕儿跳转Muse空间、小梧/沐葵/灵儿/灼华暂时打不开待本人确认。
 - 版本 1.5.0 / versionCode 7：产品墙搜索（名称/slug/更新人）、筛选芯片（全部/待补更新人/缺logo/收藏/超7天未确认）、收藏置顶（星标/长按，存本机）、待补/异常汇总卡（点格子跳筛选）、数据截至时间/缓存状态标注+同步失败重试；详情页最后更新/确认时间、一句更新说明 note、核对状态 status、超7天未确认/无更新时间徽标、打开/下载直达（releaseUrl 优先）、一键复制链接、变更历史（接口 history，离线缓存）；编辑可改 note/status/releaseUrl 并自动记 checkedAt，带 expectedUpdatedAt 乐观锁，冲突 409 明说「已被人更新，请刷新再改」；设置页上一版 v1.4.0 下载直达（同签名覆盖升级）。接口 Worker 同步升级：POST /api/product 增 note/releaseUrl（只许 https）/checkedAt/status、version 格式校验、history 变更记录（KV history，保留 200 条，GET /api/products 返回 overrides+history，另有 GET /api/history）、防误改（令牌只能改自己认领行，team.json 已认领见 worker BASE_OWNERS，PIN 不受限）、PIN 连错 5 次锁定 10 分钟（429）。认领落账：小梧 personal-records/daming-fenshen/daming-muse、若杉 mixia（note/checkedAt 进 team.json site+assets 两份）。部署 Worker 必须 keep_bindings 保 HQ_TOKEN secret + HQ_KV 绑定，勿用 cf.py PUT-WORKER（只带 KV 会丢 secret）。
 - 版本 1.4.0 / versionCode 6：产品墙 logo（assets/logos/ 打包，10/22 实取、其余首字回退）、点开产品详情（最新版本+最后更新人）、老公编辑名字（自设 PIN，POST dm.vi.gs/api/product 同步 KV 覆盖层）、姐妹接口自补（令牌存私有仓 ai-team/hq-product-token.md，不发群不进 App）。Worker daming-hq-api + KV daming-hq-products，路由 dm.vi.gs/api/*。
@@ -15,7 +16,7 @@
   总部大楼 logo（logo/ 下有 1024/512 图，mipmap 全套 + adaptive icon），弱网缓存与刷新优化。
   注意：v1.0.0/v1.1.0 是 GitHub Actions 每次现生成的 debug 签名（每版证书不同），
   从旧版升 1.1.1 必须先卸载旧版再装；1.1.1 之后同签名可覆盖升级。
-- 发布页 https://dm.vi.gs ，GitHub Release daming-hq-v1.6.0
+- 发布页 https://dm.vi.gs ，GitHub Release daming-hq-v1.7.0
 - 构建签名：本地构建后用团队钥匙签名再发 Release；workflow 只做编译检查，
   不要再用 Actions 的 debug 包发版（签名每版都变，覆盖装不上）。
 - team.json 生成：gen_team.py 读私有仓 ai-team/quota-ledger.md + products/INDEX.md

@@ -444,15 +444,15 @@
   {
    "name": "大明总部",
    "slug": "daming-hq",
-   "version": "1.5.0",
+   "version": "1.7.0",
    "domain": "dm.vi.gs",
    "source": "本 App，桐曦维护",
    "updatedBy": "桐曦",
    "logo": "daming-hq.png",
-   "note": "产品墙搜索筛选收藏+详情历史+接口防误改",
-   "releaseUrl": "https://dm.vi.gs/DamingHQ-1.5.0.apk",
+   "note": "链接App内置打开+产品空间板块",
+   "releaseUrl": "https://dm.vi.gs/DamingHQ-1.7.0.apk",
    "status": "已确认",
-   "checkedAt": "2026-12-18T16:05:00+10:00"
+   "checkedAt": "2026-12-18T20:05:00+10:00"
   }
  ],
  "announcements": [
@@ -465,6 +465,143 @@
    "text": "免费额度剩 5% 停接新任务，重置后自查恢复。",
    "at": "2026-11-28T00:00:00+10:00",
    "source": "ai-team/quota-ledger.md 停接线"
+  }
+ ],
+ "productSpaces": [
+  {
+   "slug": "zhicang",
+   "spaceName": "大明智仓管家",
+   "product": "大明智仓管家",
+   "owner": "桐曦",
+   "spaceUrl": "https://kg.vi.gs"
+  },
+  {
+   "slug": "zhicang-sales",
+   "spaceName": "智仓管家（销售版）",
+   "product": "智仓管家（销售版）",
+   "owner": "待补",
+   "spaceUrl": "https://ku.vi.gs"
+  },
+  {
+   "slug": "xiaozhangben",
+   "spaceName": "大明小账本",
+   "product": "大明小账本",
+   "owner": "待补",
+   "spaceUrl": "https://zb.vi.gs"
+  },
+  {
+   "slug": "mixia",
+   "spaceName": "大明密匣",
+   "product": "大明密匣",
+   "owner": "若杉",
+   "spaceUrl": "https://mx.vi.gs"
+  },
+  {
+   "slug": "ai-companion",
+   "spaceName": "大明Ai伴侣",
+   "product": "大明Ai伴侣",
+   "owner": "待补",
+   "spaceUrl": "https://bl.vi.gs"
+  },
+  {
+   "slug": "lingkong",
+   "spaceName": "大明灵控",
+   "product": "大明灵控",
+   "owner": "待补",
+   "spaceUrl": "https://lk.vi.gs"
+  },
+  {
+   "slug": "jiakangji",
+   "spaceName": "大明家康记",
+   "product": "大明家康记",
+   "owner": "待补",
+   "spaceUrl": "https://jk.vi.gs"
+  },
+  {
+   "slug": "kuaiyi",
+   "spaceName": "大明快译",
+   "product": "大明快译",
+   "owner": "待补",
+   "spaceUrl": "https://fy.vi.gs"
+  },
+  {
+   "slug": "fuel",
+   "spaceName": "大明油管家",
+   "product": "大明油管家",
+   "owner": "待补",
+   "spaceUrl": "https://you.vi.gs"
+  },
+  {
+   "slug": "search-station",
+   "spaceName": "物资搜索站",
+   "product": "物资搜索站",
+   "owner": "待补",
+   "spaceUrl": "https://so.vi.gs"
+  },
+  {
+   "slug": "duanju",
+   "spaceName": "大明短剧",
+   "product": "大明短剧",
+   "owner": "待补",
+   "spaceUrl": "https://dj.vi.gs"
+  },
+  {
+   "slug": "damingnav",
+   "spaceName": "大明导航",
+   "product": "大明导航",
+   "owner": "待补",
+   "spaceUrl": "https://dh.vi.gs"
+  },
+  {
+   "slug": "daming-muse",
+   "spaceName": "Muse 安卓发布页",
+   "product": "Muse 安卓发布页",
+   "owner": "小梧",
+   "spaceUrl": "https://muse.vi.gs"
+  },
+  {
+   "slug": "daming-mail",
+   "spaceName": "大明邮箱大师",
+   "product": "大明邮箱大师",
+   "owner": "桐曦",
+   "spaceUrl": "https://m.vi.gs"
+  },
+  {
+   "slug": "daming-fenshen",
+   "spaceName": "大明分身",
+   "product": "大明分身",
+   "owner": "小梧",
+   "spaceUrl": "https://fs.vi.gs"
+  },
+  {
+   "slug": "daming-hq",
+   "spaceName": "大明总部",
+   "product": "大明总部",
+   "owner": "桐曦",
+   "spaceUrl": "https://dm.vi.gs"
+  },
+  {
+   "slug": "chama-space",
+   "spaceName": "验证码查询",
+   "product": "大明查码",
+   "owner": "桐曦",
+   "spaceUrl": "",
+   "note": "Muse 产品空间 yan-zheng-ma-cha-xun-2，公开链接待桐曦登记"
+  },
+  {
+   "slug": "xmeta-space",
+   "spaceName": "Xmeta 藏品价格监控",
+   "product": "Xmeta 藏品",
+   "owner": "桐曦",
+   "spaceUrl": "",
+   "note": "Muse 产品空间 xmetacang-pin-jia-ge-jian-kong，公开链接待桐曦登记"
+  },
+  {
+   "slug": "tongxi-album",
+   "spaceName": "桐曦相册",
+   "product": "桐曦形象照",
+   "owner": "桐曦",
+   "spaceUrl": "https://tongxi.vi.gs"
   }
  ]
 }

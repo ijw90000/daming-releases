@@ -30,7 +30,14 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.ProgressBar;
 import android.widget.Toast;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -72,10 +79,11 @@ public class MainActivity extends Activity {
     private static final String API_POST_URL = "https://dm.vi.gs/api/product";
     private static final String API_CLAIM_URL = "https://dm.vi.gs/api/claim-pin";
     private static final String API_SPACES_URL = "https://dm.vi.gs/api/spaces";
+    private static final String API_PSPACES_URL = "https://dm.vi.gs/api/product-spaces";
     // 发版时与 app/build.gradle 的 versionCode/versionName 同步改
-    private static final int APP_VERSION_CODE = 8;
-    private static final String APP_VERSION_NAME = "1.6.1";
-    private static final String PREV_APK_URL = "https://dm.vi.gs/DamingHQ-1.5.0.apk";
+    private static final int APP_VERSION_CODE = 10;
+    private static final String APP_VERSION_NAME = "1.7.0";
+    private static final String PREV_APK_URL = "https://dm.vi.gs/DamingHQ-1.6.1.apk";
     private static final String PREFS = "hq";
     private static final long STALE_MS = 24L * 60 * 60 * 1000;
     private static final long UNCONFIRMED_MS = 7L * 24 * 60 * 60 * 1000; // 超 7 天未确认提示
@@ -112,9 +120,15 @@ public class MainActivity extends Activity {
     private JSONArray history = new JSONArray(); // 产品变更记录（接口数据，离线用缓存）
     private String overridesOrigin = "未拉取"; // 接口数据来源标注（在线/缓存/失败）
     private boolean overridesFailed = false;
-    private JSONObject spaces = new JSONObject(); // 空间登记覆盖层（接口数据）
+    private JSONObject spaces = new JSONObject(); // 个人空间登记覆盖层（接口数据）
     private String spacesOrigin = "未拉取";
     private boolean spacesFailed = false;
+    private JSONObject pspaces = new JSONObject(); // 产品空间登记覆盖层（接口数据）
+    private String pspacesOrigin = "未拉取";
+    private boolean pspacesFailed = false;
+    private FrameLayout rootLayout;
+    private View webOverlay; // App 内置打开页（WebView 覆盖层）
+    private WebView webView;
     private boolean fetchFailed = false; // team.json 同步失败（产品页给重试按钮）
     private String detailSlug = ""; // 非空=产品详情页
     private String detailExpectedUpdatedAt = ""; // 打开详情时看到的 override updatedAt（乐观锁）
@@ -134,6 +148,7 @@ public class MainActivity extends Activity {
         getWindow().setNavigationBarColor(NAVY_DEEP);
 
         FrameLayout root = new FrameLayout(this);
+        rootLayout = root;
         root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 new int[]{NAVY_LIFT, NAVY_MID, NAVY_DEEP}));
 
@@ -170,15 +185,22 @@ public class MainActivity extends Activity {
         if (overrides.length() > 0 || history.length() > 0) overridesOrigin = "本机缓存（上次接口拉取）";
         try { spaces = new JSONObject(prefs().getString("spaces_cache", "{}")); } catch (Exception ignored) { }
         if (spaces.length() > 0) spacesOrigin = "本机缓存（上次接口拉取）";
+        try { pspaces = new JSONObject(prefs().getString("pspaces_cache", "{}")); } catch (Exception ignored) { }
+        if (pspaces.length() > 0) pspacesOrigin = "本机缓存（上次接口拉取）";
         render();
         fetchRemote();
         fetchOverrides();
         fetchSpaces();
+        fetchProductSpaces();
         checkUpdate();
     }
 
     @Override
     public void onBackPressed() {
+        if (webOverlay != null) {
+            if (webView != null && webView.canGoBack()) { webView.goBack(); return; }
+            closeWebOverlay(); return;
+        }
         if (!detailSlug.isEmpty()) { detailSlug = ""; editStatus = ""; editConflict = false; render(); return; }
         super.onBackPressed();
     }
@@ -652,7 +674,7 @@ public class MainActivity extends Activity {
             card.addView(sourceLine(m.optString("source", "—"), m.optString("updated_at", ""), stale));
             addAnimated(card);
             if (!space.isEmpty()) {
-                card.setOnClickListener(v -> openUrl(space));
+                card.setOnClickListener(v -> openUrl(space, m.optString("name") + "的空间"));
             }
         }
     }
@@ -1125,7 +1147,7 @@ public class MainActivity extends Activity {
                 : (!domain.isEmpty() ? "https://" + domain : "");
         if (!directUrl.isEmpty()) {
             Button open = goldButton(!releaseUrl.isEmpty() ? "打开 / 下载直达" : "打开产品");
-            open.setOnClickListener(v -> openUrl(directUrl));
+            open.setOnClickListener(v -> openUrl(directUrl, p.optString("name", "产品")));
             addAnimated(open);
             Button copy = ghostButton("一键复制链接");
             copy.setOnClickListener(v -> copyLink(directUrl));
@@ -1382,8 +1404,132 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    /** 空间板块：每位成员一张卡，点开进各自 Muse 空间；登记走接口口令自补。 */
+    /** 拉产品空间登记覆盖层（姐妹用口令登记自己负责的产品空间）。 */
+    private void fetchProductSpaces() {
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            boolean ok = false;
+            try {
+                conn = (HttpURLConnection) new URL(API_PSPACES_URL).openConnection();
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(15000);
+                conn.setRequestProperty("User-Agent", "DamingHQ/" + APP_VERSION_NAME);
+                if (conn.getResponseCode() == 200) {
+                    JSONObject d = new JSONObject(readAll(conn.getInputStream()));
+                    JSONObject sp = d.optJSONObject("productSpaces");
+                    if (sp != null) {
+                        pspaces = sp;
+                        prefs().edit().putString("pspaces_cache", sp.toString()).apply();
+                        ok = true;
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+            pspacesFailed = !ok;
+            pspacesOrigin = ok ? "在线接口 · 拉取于 " + nowLabel()
+                    : "同步失败，显示本机缓存（上次接口数据）";
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) renderKeepScroll();
+            });
+        }).start();
+    }
+
+    /**
+     * 空间板块（v1.7.0 老公纠正）：主体是产品空间（各产品站点空间 + Muse 产品空间，
+     * 如验证码查询），不是个人空间；个人空间保留在下方。点卡片 App 内置打开。
+     */
     private void renderSpaces() {
+        renderProductSpaces();
+        renderPersonalSpaces();
+    }
+
+    private void renderProductSpaces() {
+        JSONArray base = team.optJSONArray("productSpaces");
+        // 合并：team.json 打底 + 接口登记覆盖层（同 slug 覆盖，接口独有追加）
+        java.util.LinkedHashMap<String, JSONObject> merged = new java.util.LinkedHashMap<>();
+        if (base != null) {
+            for (int i = 0; i < base.length(); i++) {
+                JSONObject e = base.optJSONObject(i);
+                if (e != null && !e.optString("slug").isEmpty()) merged.put(e.optString("slug"), e);
+            }
+        }
+        java.util.Iterator<String> keys = pspaces.keys();
+        while (keys.hasNext()) {
+            String slug = keys.next();
+            JSONObject ov = pspaces.optJSONObject(slug);
+            if (ov == null) continue;
+            JSONObject e = merged.containsKey(slug) ? merged.get(slug) : new JSONObject();
+            try {
+                JSONObject copy = new JSONObject(e.toString());
+                java.util.Iterator<String> ok2 = ov.keys();
+                while (ok2.hasNext()) { String k = ok2.next(); copy.put(k, ov.opt(k)); }
+                copy.put("registered", true);
+                merged.put(slug, copy);
+            } catch (Exception ignored) { }
+        }
+        int linked = 0;
+        for (JSONObject e : merged.values()) if (!e.optString("spaceUrl").isEmpty()) linked++;
+        addSection("产品空间", "共 " + merged.size() + " 个 · 已对接 " + linked
+                + " 个 · 点卡片 App 内置打开");
+        LinearLayout info = glassCard(false);
+        info.addView(detail("接口数据：" + pspacesOrigin));
+        info.addView(detail("姐妹登记自己负责的产品空间：用口令 POST dm.vi.gs/api/product-space"
+                + "（slug/member/spaceName/product/spaceUrl），令牌在私有仓 ai-team/hq-product-token.md"));
+        addAnimated(info);
+        if (pspacesFailed) {
+            Button retry = goldButton("产品空间同步失败，点此重试");
+            retry.setOnClickListener(v -> fetchProductSpaces());
+            addAnimated(retry);
+        }
+        if (merged.isEmpty()) {
+            addText("暂无产品空间数据（等数据拉取成功后自动显示）");
+            return;
+        }
+        for (JSONObject e : merged.values()) {
+            String spaceName = e.optString("spaceName", e.optString("product", "产品空间"));
+            String url = e.optString("spaceUrl", "");
+            String owner = e.optString("owner", e.optString("member", "待补"));
+            LinearLayout card = glassCard(url.isEmpty());
+            LinearLayout top = hRow();
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            top.addView(productTile(spaceName));
+            LinearLayout col = vCol();
+            LinearLayout nameRow = hRow();
+            nameRow.setGravity(Gravity.CENTER_VERTICAL);
+            nameRow.addView(text(spaceName, 17, INK, true));
+            boolean registered = e.optBoolean("registered", false);
+            String badge = registered ? "接口已登记" : (url.isEmpty() ? "待登记链接" : "已对接");
+            int badgeBg = registered ? 0xFF9BE8C3 : (url.isEmpty() ? 0xFFF5A524 : 0xFF7FB2FF);
+            TextView bp = pill(badge, badgeBg, 0xFF0A1128);
+            LinearLayout.LayoutParams bpLp = wrap();
+            bpLp.setMargins(dp(8), 0, 0, 0);
+            bp.setLayoutParams(bpLp);
+            nameRow.addView(bp);
+            col.addView(nameRow);
+            String sub = e.optString("product", "");
+            col.addView(text((sub.isEmpty() ? "" : "所属产品：" + sub + " · ") + "负责人：" + owner,
+                    12.5f, MUTED, false));
+            top.addView(col);
+            card.addView(top);
+            card.addView(detail(url.isEmpty() ? "链接待登记，等负责人用口令对接"
+                    : "🌐 " + url.replace("https://", "")));
+            if (!e.optString("note").isEmpty()) card.addView(detail(e.optString("note")));
+            if (!e.optString("updatedAt").isEmpty()) {
+                card.addView(detail("登记更新：" + fmtTime(e.optString("updatedAt"))));
+            }
+            addAnimated(card);
+            if (!url.isEmpty()) {
+                card.setOnClickListener(v -> openUrl(url, spaceName));
+                card.setOnLongClickListener(v -> { copyLink(url); return true; });
+            }
+        }
+        addText("长按卡片复制链接。产品空间链接有变或新增的，负责人用口令登记，App 自动更新。");
+    }
+
+    /** 个人空间（保留）：每位成员一张卡，点开 App 内置打开。 */
+    private void renderPersonalSpaces() {
         JSONArray members = team.optJSONArray("members");
         if (members == null || members.length() == 0) {
             addText("暂无成员数据（等数据拉取成功后自动显示）");
@@ -1396,7 +1542,7 @@ public class MainActivity extends Activity {
             if (!effSpaceUrl(m).isEmpty()) linked++;
             if (spaces.optJSONObject(spaceSlug(m.optString("name", ""))) != null) registered++;
         }
-        addSection("空间", "共 " + members.length() + " 位 · 已对接 " + linked
+        addSection("个人空间", "共 " + members.length() + " 位 · 已对接 " + linked
                 + " 个空间 · 接口登记 " + registered + " 个 · 点卡片打开");
         LinearLayout info = glassCard(false);
         info.addView(detail("接口数据：" + spacesOrigin));
@@ -1446,7 +1592,7 @@ public class MainActivity extends Activity {
             }
             addAnimated(card);
             if (!url.isEmpty()) {
-                card.setOnClickListener(v -> openUrl(url));
+                card.setOnClickListener(v -> openUrl(url, spaceName));
                 card.setOnLongClickListener(v -> { copyLink(url); return true; });
             }
         }
@@ -1564,7 +1710,7 @@ public class MainActivity extends Activity {
         });
         addAnimated(homeToggle);
         Button refresh = ghostButton("重新拉取 team.json");
-        refresh.setOnClickListener(v -> { fetchRemote(); fetchOverrides(); fetchSpaces(); });
+        refresh.setOnClickListener(v -> { fetchRemote(); fetchOverrides(); fetchSpaces(); fetchProductSpaces(); });
         addAnimated(refresh);
         Button check = ghostButton(updateUrl.isEmpty() ? "检查更新" : "下载新版更新");
         check.setOnClickListener(v -> {
@@ -1816,10 +1962,133 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
     }
 
-    private void openUrl(String url) {
-        try {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-        } catch (Exception ignored) { }
+    private void openUrl(String url) { openUrl(url, ""); }
+
+    /**
+     * 所有产品/空间超链接 App 内置打开（v1.7.0 老公纠正：不跳系统浏览器）。
+     * 下载类链接（apk/zip/pdf 等）走系统下载并明说；非 http(s) 协议交系统处理。
+     */
+    private void openUrl(String url, String title) {
+        if (url == null || url.isEmpty()) return;
+        String lower = url.toLowerCase(Locale.ROOT);
+        if (isDownloadUrl(lower)) {
+            Toast.makeText(this, "下载链接，走系统下载", Toast.LENGTH_SHORT).show();
+            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+            catch (Exception e) { Toast.makeText(this, "打不开下载链接", Toast.LENGTH_SHORT).show(); }
+            return;
+        }
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+            catch (Exception e) { Toast.makeText(this, "此链接需外部应用打开，未找到", Toast.LENGTH_SHORT).show(); }
+            return;
+        }
+        closeWebOverlay();
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackgroundColor(NAVY_DEEP);
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(8), dp(10), dp(8), dp(10));
+        bar.setBackgroundColor(NAVY_MID);
+        Button back = ghostButton("← 返回");
+        back.setLayoutParams(new LinearLayout.LayoutParams(dp(92), dp(46)));
+        back.setOnClickListener(v -> {
+            if (webView != null && webView.canGoBack()) webView.goBack();
+            else closeWebOverlay();
+        });
+        bar.addView(back);
+        TextView titleView = text(title == null || title.isEmpty() ? "内置打开" : title, 16, INK, true);
+        titleView.setSingleLine(true);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        titleView.setPadding(dp(10), 0, dp(6), 0);
+        titleView.setLayoutParams(new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        bar.addView(titleView);
+        Button reload = ghostButton("⟳");
+        reload.setLayoutParams(new LinearLayout.LayoutParams(dp(52), dp(46)));
+        reload.setOnClickListener(v -> { if (webView != null) webView.reload(); });
+        bar.addView(reload);
+        Button copy = ghostButton("复制");
+        copy.setLayoutParams(new LinearLayout.LayoutParams(dp(68), dp(46)));
+        copy.setOnClickListener(v -> copyLink(webView != null && webView.getUrl() != null
+                ? webView.getUrl() : url));
+        bar.addView(copy);
+        page.addView(bar);
+
+        TextView status = text("加载中…（弱网可能要等一会儿）", 12.5f, MUTED, false);
+        status.setPadding(dp(14), dp(6), dp(14), dp(6));
+        page.addView(status);
+        ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(100);
+        page.addView(progress, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(4)));
+
+        WebView wv = new WebView(this);
+        webView = wv;
+        WebSettings ws = wv.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setLoadWithOverviewMode(true);
+        ws.setUseWideViewPort(true);
+        ws.setBuiltInZoomControls(true);
+        ws.setDisplayZoomControls(false);
+        wv.setWebChromeClient(new WebChromeClient() {
+            @Override public void onProgressChanged(WebView view, int p) {
+                progress.setProgress(p);
+                progress.setVisibility(p >= 100 ? View.GONE : View.VISIBLE);
+                if (p >= 100) status.setText(view.getUrl() == null ? "" : view.getUrl());
+            }
+            @Override public void onReceivedTitle(WebView view, String t) {
+                if (t != null && !t.isEmpty()
+                        && (title == null || title.isEmpty())) titleView.setText(t);
+            }
+        });
+        wv.setWebViewClient(new WebViewClient() {
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
+                String u = req.getUrl() == null ? "" : req.getUrl().toString();
+                String l = u.toLowerCase(Locale.ROOT);
+                if (isDownloadUrl(l)) {
+                    Toast.makeText(MainActivity.this, "下载链接，走系统下载", Toast.LENGTH_SHORT).show();
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(u))); }
+                    catch (Exception ignored) { }
+                    return true;
+                }
+                if (l.startsWith("http://") || l.startsWith("https://")) return false; // 留在 App 内
+                try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(u))); }
+                catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "此链接需外部应用打开，未找到", Toast.LENGTH_SHORT).show();
+                }
+                return true;
+            }
+            @Override public void onReceivedError(WebView view, WebResourceRequest req,
+                                                  WebResourceError err) {
+                if (req.isForMainFrame()) {
+                    status.setText("加载失败（弱网或站点打不开），点右上 ⟳ 重试");
+                    progress.setVisibility(View.GONE);
+                }
+            }
+        });
+        page.addView(wv, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        webOverlay = page;
+        rootLayout.addView(page, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        wv.loadUrl(url);
+    }
+
+    private static boolean isDownloadUrl(String lowerUrl) {
+        String path = lowerUrl.split("[?#]")[0];
+        return path.endsWith(".apk") || path.endsWith(".zip") || path.endsWith(".pdf")
+                || path.endsWith(".xlsx") || path.endsWith(".xls") || path.endsWith(".docx")
+                || path.endsWith(".doc") || path.endsWith(".pptx") || path.endsWith(".mp4");
+    }
+
+    private void closeWebOverlay() {
+        if (webOverlay != null && rootLayout != null) rootLayout.removeView(webOverlay);
+        if (webView != null) { webView.stopLoading(); webView.destroy(); webView = null; }
+        webOverlay = null;
     }
 
     private static int quotaColor(int rem) {

@@ -7,7 +7,11 @@
 //                             或头 x-hq-pin（老公在 App 里自设的编辑 PIN，KV 只存哈希）
 // POST /api/claim-pin {pin}   首次设定老公编辑 PIN（已设则拒绝，防抢注后改需令牌重置）
 // POST /api/reset-pin         带 x-hq-token 清除 PIN（老公忘 PIN 时由姐妹协助）
-// GET  /api/spaces            公开只读，返回空间登记覆盖层 spaces
+// GET  /api/product-spaces    公开只读，返回产品空间登记覆盖层 productSpaces
+// POST /api/product-space     姐妹用口令登记自己负责的产品空间
+//                             {slug, member, spaceName?, product?, spaceUrl?, note?}
+//                             产品已认领时令牌只能改自己认领行，PIN 不受限
+// GET  /api/spaces            公开只读，返回个人空间登记覆盖层 spaces
 // POST /api/space             姐妹用口令（x-hq-token）登记/更新自己空间
 //                             {slug, member, spaceName?, spaceUrl?, note?}
 //                             令牌只能改自己那行（member 必须与 slug 对应成员相同），PIN 不受限
@@ -131,6 +135,65 @@ export default {
     if (url.pathname === "/api/history" && req.method === "GET") {
       const history = await readJson(env, "history", []);
       return json({ ok: true, history });
+    }
+    if (url.pathname === "/api/product-spaces" && req.method === "GET") {
+      const productSpaces = await readJson(env, "product_spaces", {});
+      return json({ ok: true, productSpaces });
+    }
+    if (url.pathname === "/api/product-space" && req.method === "POST") {
+      const auth = await authed(req, env);
+      if (!auth.who) return err(auth.status, auth.code, auth.error);
+      const who = auth.who;
+      let body; try { body = await req.json(); } catch { return err(400, "bad_json", "bad json"); }
+      const slug = String(body.slug || "").trim().toLowerCase();
+      const member = String(body.member || "").trim();
+      if (!/^[a-z0-9][a-z0-9-]{1,39}$/.test(slug)) {
+        return err(400, "bad_slug", "slug 需小写字母/数字/连字符（2-40 字，如 chama-space）");
+      }
+      if (!member || member.length > 20) return err(400, "bad_member", "member 需填负责人名（1-20 字）");
+      const spaces2 = await readJson(env, "product_spaces", {});
+      const existing = spaces2[slug] || null;
+      // 防误改：产品已认领（BASE_OWNERS）或已有登记负责人时，令牌只能改自己行；PIN 不受限
+      const owner = (existing && existing.owner && existing.owner !== "待补")
+        ? existing.owner : (BASE_OWNERS[slug] || "");
+      if (who === "token" && owner && owner !== "待补" && member !== owner) {
+        return err(403, "owner_mismatch",
+          `产品空间「${slug}」负责人是「${owner}」，令牌登记的 member 必须填「${owner}」，不能改别人负责的产品空间`,
+          { owner });
+      }
+      const opt = {};
+      for (const key of ["spaceName", "product", "spaceUrl", "note"]) {
+        if (body[key] !== undefined && body[key] !== null) opt[key] = String(body[key]).trim();
+      }
+      if (opt.spaceName && opt.spaceName.length > 40) return err(400, "name_too_long", "spaceName 需 40 字内");
+      if (opt.product && opt.product.length > 40) return err(400, "product_too_long", "product 需 40 字内");
+      if (opt.note && opt.note.length > 120) return err(400, "note_too_long", "note 需 120 字内");
+      if (opt.spaceUrl) {
+        let u = null;
+        try { u = new URL(opt.spaceUrl); } catch { /* 下面统一报错 */ }
+        if (!u || u.protocol !== "https:" || !u.hostname.includes(".") || opt.spaceUrl.length > 300) {
+          return err(400, "bad_space_url", "spaceUrl 只许 https:// 开头的完整链接（300 字内）");
+        }
+      }
+      if (!opt.spaceName && !opt.product && !opt.spaceUrl && !opt.note) {
+        return err(400, "nothing_to_update", "至少填 spaceName / product / spaceUrl / note 之一");
+      }
+      const entry = Object.assign({}, existing || {}, { slug, owner: member, member, via: who });
+      for (const key of Object.keys(opt)) {
+        if (opt[key]) entry[key] = opt[key]; else delete entry[key];
+      }
+      entry.updatedAt = new Date().toISOString();
+      spaces2[slug] = entry;
+      await env.HQ_KV.put("product_spaces", JSON.stringify(spaces2));
+      const history = await readJson(env, "history", []);
+      history.unshift({
+        slug: "pspace/" + slug, updatedBy: member,
+        prevUpdatedBy: existing ? (existing.owner || "") : "",
+        prevVersion: existing ? (existing.spaceUrl || "") : "",
+        version: entry.spaceUrl || "", via: who, at: entry.updatedAt,
+      });
+      await env.HQ_KV.put("history", JSON.stringify(history.slice(0, HISTORY_MAX)));
+      return json({ ok: true, slug, entry });
     }
     if (url.pathname === "/api/spaces" && req.method === "GET") {
       const spaces = await readJson(env, "spaces", {});

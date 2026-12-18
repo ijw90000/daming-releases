@@ -1,6 +1,6 @@
 {
- "versionCode": 9,
- "versionName": "1.6.1",
- "downloadUrl": "https://dm.vi.gs/DamingHQ-1.6.1.apk",
- "notes": "大明总部 v1.6.1 热修：修 v1.6.0 打开只有页眉、统计卡/内容/底部导航被顶出屏幕（页眉背景层测量撑满整屏）。空间板块等功能全保留。可覆盖升级 v1.6.0（同签名）"
+ "versionCode": 10,
+ "versionName": "1.7.0",
+ "downloadUrl": "https://dm.vi.gs/DamingHQ-1.7.0.apk",
+ "notes": "大明总部 v1.7.0：所有产品/空间链接 App 内置打开不跳浏览器（下载类走系统下载）；空间板块纠正为产品空间（19个，含验证码查询/Xmeta待登记链接），个人空间保留下方。可覆盖升级 v1.6.1（同签名）"
 }
