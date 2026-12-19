@@ -258,7 +258,7 @@ async function listKeys(env, prefix) {
 }
 // 60 秒进程内缓存（2026-12-19，见文件头）：只缓存 GET 读路径的整表/history，
 // 写入即失效。克隆返回，防调用方改动污染缓存。
-const READ_CACHE_TTL_MS = 60 * 1000;
+const READ_CACHE_TTL_MS = 300 * 1000; // 2026-12-19 午间复核：60->300 秒，list 再降 5 倍；登记回读用带令牌 ?fresh=1
 const mapCache = new Map(); // table -> {at, value}
 let historyCache = null;    // {at, value}
 function cacheGet(entry, fresh) {
@@ -371,7 +371,14 @@ async function dynamicTeam(env, fresh) {
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
-    const fresh = url.searchParams.get("fresh") === "1"; // ?fresh=1 绕 60 秒读缓存，登记回读用
+    // ?fresh=1 绕读缓存仅限带有效令牌/PIN（登记回读用）；无鉴权 fresh 一律忽略，
+    // 防任何人循环 fresh 刷 KV list（2026-12-19 午间复核补缺口）
+    let fresh = false;
+    if (url.searchParams.get("fresh") === "1"
+        && (req.headers.get("x-hq-token") || req.headers.get("x-hq-pin"))) {
+      const a = await authed(req, env);
+      fresh = !!a.who;
+    }
     if ((url.pathname === "/team.json" || url.pathname === "/api/team")
         && req.method === "GET") {
       try {
