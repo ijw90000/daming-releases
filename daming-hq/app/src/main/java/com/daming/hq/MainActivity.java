@@ -19,6 +19,9 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
@@ -56,6 +59,7 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -66,8 +70,13 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.TimeZone;
 
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+
 /**
- * 大明总部 1.7.4 — 修沐葵审计一般项：team.json schema 校验（失败保留旧数据+中文提示）、产品/空间链接域名白名单（*.vi.gs/muse.ai，外域明示确认、非 http(s) 拦截）、额度按 reset_at 时间戳排序（空值沉底）、版本显示数字版加 v/日期文字原样；1.7.3 — 成员/额度/个人空间显示个人头像（姐妹口令 POST /api/avatar 登记自己 Muse 头像，离线缓存、未登记回退首字圆）；1.6.0 — 页眉小字完整显示、新增空间板块（姐妹口令自登记对接）；1.5.0 — 产品墙搜索/筛选/收藏/待补汇总、详情更新说明/核对状态/变更历史/复制链接、
+ * 大明总部 1.7.5 — 安全修复（沐葵审计总部三条）：令牌/PIN 改 Android Keystore AES-GCM 加密存储（旧明文自动迁移）、服务端 PIN 改 PBKDF2 加盐强哈希（旧哈希登录自动迁移，PIN 不变）、claim-pin 首次设定须带令牌防抢注、姐妹一人一令牌（旧共用令牌过渡至 2027-01-19 且降权）；1.7.4 — 修沐葵审计一般项：team.json schema 校验（失败保留旧数据+中文提示）、产品/空间链接域名白名单（*.vi.gs/muse.ai，外域明示确认、非 http(s) 拦截）、额度按 reset_at 时间戳排序（空值沉底）、版本显示数字版加 v/日期文字原样；1.7.3 — 成员/额度/个人空间显示个人头像（姐妹口令 POST /api/avatar 登记自己 Muse 头像，离线缓存、未登记回退首字圆）；1.6.0 — 页眉小字完整显示、新增空间板块（姐妹口令自登记对接）；1.5.0 — 产品墙搜索/筛选/收藏/待补汇总、详情更新说明/核对状态/变更历史/复制链接、
  * 编辑带乐观锁防覆盖；1.4.0 产品墙 logo + 点开详情（最新版本/最后更新人）+ 老公编辑名字同步数据层； 原生单 Activity，3D 立体虚拟总部大楼首页（Canvas 真 3D 投影，
  * 可拖动旋转/双指缩放，楼层对应成员/任务/产品/额度，点楼层进入；失败自动降级平面），
  * 深蓝+金主题。无第三方库，本地渲染不依赖外网，弱网/低端机可用。
@@ -89,9 +98,9 @@ public class MainActivity extends Activity {
     private static final String API_SPACES_URL = "https://dm.vi.gs/api/spaces";
     private static final String API_PSPACES_URL = "https://dm.vi.gs/api/product-spaces";
     // 发版时与 app/build.gradle 的 versionCode/versionName 同步改
-    private static final int APP_VERSION_CODE = 14;
-    private static final String APP_VERSION_NAME = "1.7.4";
-    private static final String PREV_APK_URL = "https://dm.vi.gs/DamingHQ-1.7.3.apk";
+    private static final int APP_VERSION_CODE = 15;
+    private static final String APP_VERSION_NAME = "1.7.5";
+    private static final String PREV_APK_URL = "https://dm.vi.gs/DamingHQ-1.7.4.apk";
     private static final String PREFS = "hq";
     private static final long STALE_MS = 24L * 60 * 60 * 1000;
     private static final long UNCONFIRMED_MS = 7L * 24 * 60 * 60 * 1000; // 超 7 天未确认提示
@@ -197,6 +206,9 @@ public class MainActivity extends Activity {
         if (spaces.length() > 0) spacesOrigin = "本机缓存（上次接口拉取）";
         try { pspaces = new JSONObject(prefs().getString("pspaces_cache", "{}")); } catch (Exception ignored) { }
         if (pspaces.length() > 0) pspacesOrigin = "本机缓存（上次接口拉取）";
+        // v1.7.5：旧版明文令牌/PIN 启动即迁移为 Keystore 加密存储
+        getSecret("token");
+        getSecret("edit_pin");
         render();
         fetchRemote();
         fetchOverrides();
@@ -436,7 +448,7 @@ public class MainActivity extends Activity {
                     conn = (HttpURLConnection) new URL(TEAM_URL).openConnection();
                     conn.setConnectTimeout(10000);
                     conn.setReadTimeout(15000);
-                    String token = prefs().getString("token", "");
+                    String token = getSecret("token");
                     if (!TextUtils.isEmpty(token)) {
                         conn.setRequestProperty("Authorization", "Bearer " + token);
                     }
@@ -556,7 +568,7 @@ public class MainActivity extends Activity {
         subView.setText("数据源：" + dataOrigin
                 + (gen.isEmpty() ? "" : "\n数据生成：" + fmtTime(gen) + staleWarn)
                 + (fetchStatus.isEmpty() ? "" : "\n" + fetchStatus)
-                + (TextUtils.isEmpty(prefs().getString("token", ""))
+                + (TextUtils.isEmpty(getSecret("token"))
                         ? "" : "\n已带令牌请求")
                 + (updateNotice.isEmpty() ? "" : "\n" + updateNotice));
         JSONArray m = team.optJSONArray("members");
@@ -1351,8 +1363,8 @@ addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队�
         edit.addView(text("下载/发布直达链接（可空，只许 https://）", 14, MUTED, false));
         EditText urlInput = editField("https://…", releaseUrl, false);
         edit.addView(urlInput);
-        edit.addView(text("编辑 PIN（第一次保存时自设，以后用同一个；只存本机）", 14, MUTED, false));
-        EditText pinInput = editField("设一个你记得住的 PIN", prefs().getString("edit_pin", ""), true);
+        edit.addView(text("编辑 PIN（第一次保存时自设，以后用同一个；本机加密存储，服务端只存加盐哈希）", 14, MUTED, false));
+        EditText pinInput = editField("设一个你记得住的 PIN", getSecret("edit_pin"), true);
         edit.addView(pinInput);
         if (!editStatus.isEmpty()) edit.addView(text(editStatus, 13.5f, GOLD_LIGHT, false));
         addAnimated(edit);
@@ -1405,6 +1417,11 @@ addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队�
             conn.setRequestProperty("Content-Type", "application/json");
             conn.setRequestProperty("User-Agent", "DamingHQ/" + APP_VERSION_NAME);
             if (pin != null && !pin.isEmpty()) conn.setRequestProperty("x-hq-pin", pin);
+            else {
+                // claim-pin 首次设定须带有效令牌防抢注（v1.7.5）
+                String tk = getSecret("token");
+                if (!tk.isEmpty()) conn.setRequestProperty("x-hq-token", tk);
+            }
             conn.getOutputStream().write(body.toString().getBytes(StandardCharsets.UTF_8));
             int code = conn.getResponseCode();
             String resp = "";
@@ -1455,10 +1472,13 @@ addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队�
                     } else if (claimCode == 409) {
                         finishEdit("保存失败：PIN 不对（已设过 PIN，请输入原 PIN 再保存）");
                         return;
+                    } else {
+                        finishEdit("保存失败：" + serverError(cr[1], claimCode));
+                        return;
                     }
                 }
                 if (code == 200) {
-                    prefs().edit().putString("edit_pin", pin).apply();
+                    putSecret("edit_pin", pin);
                     try {
                         JSONObject entry = new JSONObject(r[1]).optJSONObject("entry");
                         if (entry != null) {
@@ -2004,14 +2024,14 @@ addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队�
     }
 
     private void renderSettings() {
-        addSection("设置", "接口令牌只存本机，不进源码");
+        addSection("设置", "接口令牌本机加密存储（Keystore），不进源码");
         LinearLayout card = glassCard(false);
-        card.addView(text("接口令牌（老公不用填：编辑产品名字在产品详情里用自设 PIN；此框是姐妹接口令牌预留）", 14, MUTED, false));
+        card.addView(text("接口令牌（老公不用填：编辑产品名字在产品详情里用自设 PIN；姐妹填自己的一人一令牌，私有仓 ai-team/hq-tokens/ 取，旧共用令牌过渡至 2027-01-19）", 14, MUTED, false));
         EditText input = new EditText(this);
         input.setHint("粘贴令牌，留空 = 只读公开数据");
         input.setHintTextColor(FAINT);
         input.setTextColor(INK);
-        input.setText(prefs().getString("token", ""));
+        input.setText(getSecret("token"));
         input.setSingleLine(true);
         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
@@ -2030,8 +2050,9 @@ addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队�
 
         Button save = goldButton("保存令牌并刷新数据");
         save.setOnClickListener(v -> {
-            prefs().edit().putString("token", input.getText().toString().trim()).apply();
-            Toast.makeText(this, "已保存", Toast.LENGTH_SHORT).show();
+            boolean okSave = putSecret("token", input.getText().toString().trim());
+            Toast.makeText(this, okSave ? "已保存（加密存储）" : "保存失败：本机加密不可用，令牌未保存",
+                    Toast.LENGTH_LONG).show();
             fetchRemote();
             render();
         });
@@ -2059,7 +2080,7 @@ addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队�
         });
         addAnimated(check);
         if (!updateNotice.isEmpty()) addText(updateNotice);
-        Button prev = ghostButton("下载上一版 v1.5.0（同签名可覆盖升级）");
+        Button prev = ghostButton("下载上一版 v1.7.4（同签名可覆盖升级）");
         prev.setOnClickListener(v -> openUrl(PREV_APK_URL));
         addAnimated(prev);
         addText("上一版直达：" + PREV_APK_URL
@@ -3115,6 +3136,71 @@ addFloorButton("1F", "🔋 额度层", quotaAvg < 0 ? "额度未报" : "全队�
 
     private SharedPreferences prefs() {
         return getSharedPreferences(PREFS, MODE_PRIVATE);
+    }
+
+    // ---------- 令牌/PIN 加密存储（v1.7.5，沐葵审计：明文存 SharedPreferences）----------
+    // Android Keystore 生成 AES-256 密钥（不出安全硬件/系统密钥库），AES-GCM 加密后
+    // 以 enc:v1:Base64(IV+密文) 存 prefs；旧版明文读到即自动迁移加密。零第三方依赖。
+    private static final String SECRET_KEY_ALIAS = "daming_hq_secret_key";
+    private static final String ENC_PREFIX = "enc:v1:";
+
+    private SecretKey secretKey() throws Exception {
+        KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+        ks.load(null);
+        if (ks.containsAlias(SECRET_KEY_ALIAS)) {
+            return ((KeyStore.SecretKeyEntry) ks.getEntry(SECRET_KEY_ALIAS, null)).getSecretKey();
+        }
+        KeyGenerator kg = KeyGenerator.getInstance(
+                KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        kg.init(new KeyGenParameterSpec.Builder(SECRET_KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build());
+        return kg.generateKey();
+    }
+
+    /** 读加密值；旧明文自动迁移；解密失败返回空（不回退明文）。 */
+    private String getSecret(String key) {
+        String raw = prefs().getString(key, "");
+        if (raw.isEmpty()) return "";
+        if (!raw.startsWith(ENC_PREFIX)) {
+            putSecret(key, raw); // 旧版明文迁移
+            return raw;
+        }
+        try {
+            byte[] all = Base64.decode(raw.substring(ENC_PREFIX.length()), Base64.NO_WRAP);
+            byte[] iv = new byte[12];
+            System.arraycopy(all, 0, iv, 0, 12);
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.DECRYPT_MODE, secretKey(), new GCMParameterSpec(128, iv));
+            return new String(c.doFinal(all, 12, all.length - 12), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** 加密保存；空值清除；加密不可用时不落明文，返回 false 明说。 */
+    private boolean putSecret(String key, String value) {
+        if (value == null || value.isEmpty()) {
+            prefs().edit().remove(key).apply();
+            return true;
+        }
+        try {
+            Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.ENCRYPT_MODE, secretKey());
+            byte[] iv = c.getIV();
+            byte[] ct = c.doFinal(value.getBytes(StandardCharsets.UTF_8));
+            byte[] all = new byte[iv.length + ct.length];
+            System.arraycopy(iv, 0, all, 0, iv.length);
+            System.arraycopy(ct, 0, all, iv.length, ct.length);
+            prefs().edit().putString(key,
+                    ENC_PREFIX + Base64.encodeToString(all, Base64.NO_WRAP)).apply();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private int dp(int v) {

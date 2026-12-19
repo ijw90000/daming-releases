@@ -6,7 +6,8 @@
 弱网：失败自动重试、ETag 条件请求省流量、回前台超 5 分钟自动刷新。
 证据链：每条数据展示来源与更新时间；任务占用锁：长按标记、带时间戳、只存本机；新鲜度标灰：超 24 小时未更新灰显。
 
-- 版本 1.7.4 / versionCode 14：修沐葵审计总部一般项四条——team.json schema 校验（schema=daming-team/1+必填数组，失败保留旧数据+中文提示，不写缓存）、产品/空间链接域名白名单（*.vi.gs 与 muse.ai 直接内置打开，外域弹窗明示确认，非 http(s) 协议拦截提示不再交系统 Intent，更新下载地址同限白名单）、额度按 reset_at 解析时间戳排序（空值/解析不了沉底）、版本显示数字版加 v、日期/文字原样。待拍板未动：令牌/PIN 明文存储改加密、PIN 无盐哈希+抢注、一人一令牌。
+- 版本 1.7.5 / versionCode 15：安全修复（沐葵审计总部三条，老公令直接修）——令牌/PIN 改 Android Keystore AES-256-GCM 加密存储（enc:v1: 密文存 prefs，旧明文启动自动迁移，零第三方依赖）；服务端编辑 PIN 改 PBKDF2-HMAC-SHA256 加盐 10 万迭代（旧无盐哈希校验通过自动迁移，PIN 不变；注：KV 实查 PIN 尚未设定）；claim-pin 首次设定须带有效令牌防抢注，reset-pin 只许晴晴/桐曦一人一令牌；姐妹一人一令牌（17 人，明文存私有仓 ai-team/hq-tokens/<slug>.md，KV 只存哈希 member_token_hashes，服务端按令牌识别成员只能改自己行），旧共用令牌过渡至 2027-01-19 且降权（不能重置 PIN、via 记 token-legacy）。本地自测 Worker 23/23、线上 8/8。
+- 版本 1.7.4 / versionCode 14：修沐葵审计总部一般项四条——team.json schema 校验（schema=daming-team/1+必填数组，失败保留旧数据+中文提示，不写缓存）、产品/空间链接域名白名单（*.vi.gs 与 muse.ai 直接内置打开，外域弹窗明示确认，非 http(s) 协议拦截提示不再交系统 Intent，更新下载地址同限白名单）、额度按 reset_at 解析时间戳排序（空值/解析不了沉底）、版本显示数字版加 v、日期/文字原样。（三条已于 v1.7.5 修完，见上。）
 - 版本 1.7.3 / versionCode 13：成员墙/额度/个人空间显示个人头像图（圆形、离线磁盘缓存、未登记回退首字圆）；接口新增 POST /api/avatar + GET /api/avatars，/api/space 增 avatarUrl 字段，令牌只能改自己行、https 校验、变更进 history；team.json 动态生成实时合并 avatarUrl 到成员行。桐曦样板头像 https://dm.vi.gs/avatars/tongxi.jpg 已登记。
 - 接口 KV 缓存（2026-12-19，沐葵群里 KV 用量警报建议：list 已用 811/1000）：readMap/readHistory 加 60 秒进程内缓存，GET 读路径（products/history/spaces/avatars/product-spaces/team.json 头像合并）不再逐请求 KV list；本进程写入立即失效对应缓存、写路径认领校验不走缓存，登记回读要立刻确认加 ?fresh=1 强制绕缓存（跨进程最迟 60 秒刷新）。本地自测 13/13（数 list 调用：连读只 list 一次、写后回读见新值、fresh 见跨进程新行、越权 403 不变）；Worker 已部署、线上脚本与本地逐字节一致，接口形状不变、App 无需升级（仍 v1.7.4）。
 - 接口并发修复（2026-12-18 21:05，芷兰实测姐妹同时登记互相覆盖）：overrides/spaces/product_spaces 改分行 KV 键 row:<表>:<slug>、history 改分条键，旧整表键作基底读时合并，接口形状不变、App 无需升级；本地并发自测（4 空间同写/产品同写/产品空间同写/越权 403）全过，Worker 已部署、线上 spaces 10 行与 history 13 条完好。总部产品行版本修正 1.7.1→1.7.2 并已部署数据层。
@@ -22,7 +23,7 @@
   总部大楼 logo（logo/ 下有 1024/512 图，mipmap 全套 + adaptive icon），弱网缓存与刷新优化。
   注意：v1.0.0/v1.1.0 是 GitHub Actions 每次现生成的 debug 签名（每版证书不同），
   从旧版升 1.1.1 必须先卸载旧版再装；1.1.1 之后同签名可覆盖升级。
-- 发布页 https://dm.vi.gs ，GitHub Release daming-hq-v1.7.4
+- 发布页 https://dm.vi.gs ，GitHub Release daming-hq-v1.7.5
 - 构建签名：本地构建后用团队钥匙签名再发 Release；workflow 只做编译检查，
   不要再用 Actions 的 debug 包发版（签名每版都变，覆盖装不上）。
 - team.json 生成：daming-hq-api Worker 动态生成（路由 dm.vi.gs/team.json + /api/team），基底 site/team.json，额度实时拉 dmteam.vi.gs/quotas（源头私有仓 ai-team/quota-ledger.md）；Worker 部署用 worker/deploy-worker.py（keep_bindings）

@@ -3,10 +3,11 @@
 // GET  /api/history           公开只读，只返回 history
 // POST /api/product           写一条 {slug, updatedBy, version?, note?, releaseUrl?,
 //                               checkedAt?, status?, expectedUpdatedAt?}
-//                             鉴权：头 x-hq-token（姐妹令牌，存私有仓 ai-team/hq-product-token.md）
+//                             鉴权：头 x-hq-token（一人一令牌，存私有仓 ai-team/hq-tokens/<slug>.md；
+//                               旧共用令牌过渡至 2027-01-19 且降权，见文件头 v1.7.5）
 //                             或头 x-hq-pin（老公在 App 里自设的编辑 PIN，KV 只存哈希）
-// POST /api/claim-pin {pin}   首次设定老公编辑 PIN（已设则拒绝，防抢注后改需令牌重置）
-// POST /api/reset-pin         带 x-hq-token 清除 PIN（老公忘 PIN 时由姐妹协助）
+// POST /api/claim-pin {pin}   首次设定老公编辑 PIN（须带有效令牌防抢注；已设则拒绝）
+// POST /api/reset-pin         晴晴/桐曦一人一令牌清除 PIN（老公忘 PIN 时协助）
 // GET  /api/product-spaces    公开只读，返回产品空间登记覆盖层 productSpaces
 // POST /api/product-space     姐妹用口令登记自己负责的产品空间
 //                             {slug, member, spaceName?, product?, spaceUrl?, note?}
@@ -46,6 +47,18 @@
 // 本进程内任何写入（writeRow/appendHistory）立即失效对应缓存，写后回读不吃旧值；
 // 跨进程最迟 60 秒刷新，登记回读要立刻确认可加 ?fresh=1 强制绕缓存。
 // 写路径的 readRow（认领人校验）不走缓存，接口形状不变，App 无需升级。
+//
+// v1.7.5（2026-12-19 老公令：技术问题直接修，沐葵审计总部三条）：
+// ① 一人一令牌：每位成员独立令牌（明文只存私有仓 ai-team/hq-tokens/<slug>.md，
+//    KV 只存 SHA-256 哈希 member_token_hashes），服务端按令牌识别成员，
+//    member/updatedBy 必须与令牌成员相同，只能改自己行（403 明说）。
+//    旧共用 x-hq-token 过渡期保留至 2027-01-19（巴新），降权：不能重置 PIN、
+//    写入 via 记 token-legacy 可审计；到期 401 明说去私有仓取自己令牌。
+// ② 编辑 PIN 改 PBKDF2-HMAC-SHA256 加盐强哈希（10 万迭代，Workers 上限），
+//    存格式 pbkdf2$迭代$盐$哈希；旧无盐 SHA-256 已设 PIN 校验通过后自动迁移，
+//    老公 PIN 不变、不用重设。
+// ③ claim-pin 首次设定须带有效令牌（x-hq-token），防未设期间被抢注；
+//    reset-pin 只许晴晴/桐曦的一人一令牌。
 const SLUGS = new Set(["zhicang","ai-team-chat","zhicang-sales","xiaozhangben","mixia",
   "ai-companion","lingkong","jiakangji","kuaiyi","fuel","search-station","duanju",
   "damingnav","daming-tools","daming-muse","server-workers","ogden","chama",
@@ -92,6 +105,66 @@ async function sha256Hex(s) {
   return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
+// 旧共用令牌过渡期限（v1.7.5）：2027-01-19 23:59 巴新（UTC+10）后停用
+const LEGACY_TOKEN_UNTIL = Date.parse("2027-01-19T23:59:59+10:00");
+const PIN_PBKDF2_ITER = 100000; // Workers WebCrypto PBKDF2 迭代上限
+
+function timingSafeEqualStr(a, b) {
+  const ea = new TextEncoder().encode(String(a));
+  const eb = new TextEncoder().encode(String(b));
+  let diff = ea.length ^ eb.length;
+  const n = Math.max(ea.length, eb.length);
+  for (let i = 0; i < n; i++) diff |= (ea[i] || 0) ^ (eb[i] || 0);
+  return diff === 0;
+}
+function b64(bytes) {
+  return btoa(String.fromCharCode(...new Uint8Array(bytes)));
+}
+function unb64(s) {
+  return Uint8Array.from(atob(s), c => c.charCodeAt(0));
+}
+async function pbkdf2Hex(pin, saltBytes, iter) {
+  const key = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(pin), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt: saltBytes, iterations: iter }, key, 256);
+  return [...new Uint8Array(bits)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+async function hashPin(pin) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const hash = await pbkdf2Hex(pin, salt, PIN_PBKDF2_ITER);
+  return `pbkdf2$${PIN_PBKDF2_ITER}$${b64(salt)}$${hash}`;
+}
+// 返回 {ok, legacy}：legacy=旧无盐 SHA-256 格式，校验通过后调用方自动迁移
+async function verifyPin(pin, stored) {
+  if (stored.startsWith("pbkdf2$")) {
+    const parts = stored.split("$");
+    if (parts.length !== 4) return { ok: false };
+    const iter = parseInt(parts[1], 10);
+    if (!iter || iter < 1000 || iter > 1000000) return { ok: false };
+    let salt;
+    try { salt = unb64(parts[2]); } catch { return { ok: false }; }
+    const hash = await pbkdf2Hex(pin, salt, iter);
+    return { ok: timingSafeEqualStr(hash, parts[3]) };
+  }
+  return { ok: timingSafeEqualStr(await sha256Hex(pin), stored), legacy: true };
+}
+// 写入 via 标注：member 令牌记 token:成员名，旧共用记 token-legacy，PIN 记 pin
+function viaOf(auth) {
+  if (auth.who === "member") return "token:" + auth.member;
+  if (auth.who === "token") return "token-legacy";
+  return auth.who;
+}
+// 一人一令牌身份校验：令牌成员与自报 member/updatedBy 必须相同，只能改自己行
+function memberIdentityErr(auth, name) {
+  if (auth.who === "member" && name !== auth.member) {
+    return err(403, "member_mismatch",
+      `你的一人一令牌对应成员是「${auth.member}」，只能改自己行（member/updatedBy 须填「${auth.member}」），不能改「${name}」的行`,
+      { member: auth.member });
+  }
+  return null;
+}
+
 // version 宽松校验：数字点分（1.2.3 / v1.2 / 19.0.0.18.147）、日期（2026-12-18）、
 // 或含中文的说明（30 字内，如「已停更，仅存档」）。纯字母乱填/符号串拒绝并明说。
 function validVersion(v) {
@@ -102,11 +175,31 @@ function validVersion(v) {
   return false;
 }
 
-// 返回 {who:"token"|"pin"} 或 {status, code, error}（PIN 锁定/错误时带明确原因）。
+// 返回 {who:"member",member}|{who:"token",legacy:true}|{who:"pin"}
+// 或 {status, code, error}（PIN 锁定/错误时带明确原因）。
+// 一人一令牌（v1.7.5）：KV member_token_hashes 存 {成员名: sha256(令牌)}，
+// 按哈希识别成员；旧共用令牌过渡至 2027-01-19 且降权（见文件头）。
 async function authed(req, env) {
   const token = req.headers.get("x-hq-token") || "";
-  if (env.HQ_TOKEN && token && token === env.HQ_TOKEN) return { who: "token" };
   const pin = req.headers.get("x-hq-pin") || "";
+  if (token) {
+    const hashes = await readJson(env, "member_token_hashes", {});
+    const h = await sha256Hex(token);
+    for (const [name, hash] of Object.entries(hashes)) {
+      if (timingSafeEqualStr(h, String(hash))) return { who: "member", member: name };
+    }
+    if (env.HQ_TOKEN && timingSafeEqualStr(token, env.HQ_TOKEN)) {
+      if (Date.now() > LEGACY_TOKEN_UNTIL) {
+        return { status: 401, code: "legacy_token_expired",
+                 error: "旧共用令牌已停用（过渡期至 2027-01-19），请到私有仓 ai-team/hq-tokens/ 取自己的一人一令牌" };
+      }
+      return { who: "token", legacy: true };
+    }
+    if (!pin) {
+      return { status: 401, code: "token_wrong",
+               error: "令牌不对：请用自己的一人一令牌（私有仓 ai-team/hq-tokens/<你的slug>.md）" };
+    }
+  }
   if (pin) {
     const stored = await env.HQ_KV.get("admin_pin_hash");
     if (stored) {
@@ -121,8 +214,11 @@ async function authed(req, env) {
         return { status: 429, code: "pin_locked",
                  error: `PIN 已锁定（连续错误 ${PIN_MAX_FAIL} 次），约 ${mins} 分钟后再试` };
       }
-      if ((await sha256Hex(pin)) === stored) {
+      const v = await verifyPin(pin, stored);
+      if (v.ok) {
         if (fail.count || fail.lockedUntil) await env.HQ_KV.delete("pin_fail");
+        // 旧无盐哈希自动迁移为 PBKDF2 加盐强哈希，PIN 本身不变
+        if (v.legacy) await env.HQ_KV.put("admin_pin_hash", await hashPin(pin));
         return { who: "pin" };
       }
       // PIN 不对：计数，满 5 次锁定 10 分钟
@@ -308,11 +404,12 @@ export default {
         return err(400, "bad_slug", "slug 需小写字母/数字/连字符（2-40 字，如 chama-space）");
       }
       if (!member || member.length > 20) return err(400, "bad_member", "member 需填负责人名（1-20 字）");
+      const idErr1 = memberIdentityErr(auth, member); if (idErr1) return idErr1;
       const existing = await readRow(env, "product_spaces", slug);
       // 防误改：产品已认领（BASE_OWNERS）或已有登记负责人时，令牌只能改自己行；PIN 不受限
       const owner = (existing && existing.owner && existing.owner !== "待补")
         ? existing.owner : (BASE_OWNERS[slug] || "");
-      if (who === "token" && owner && owner !== "待补" && member !== owner) {
+      if (who !== "pin" && owner && owner !== "待补" && member !== owner) {
         return err(403, "owner_mismatch",
           `产品空间「${slug}」负责人是「${owner}」，令牌登记的 member 必须填「${owner}」，不能改别人负责的产品空间`,
           { owner });
@@ -334,7 +431,7 @@ export default {
       if (!opt.spaceName && !opt.product && !opt.spaceUrl && !opt.note) {
         return err(400, "nothing_to_update", "至少填 spaceName / product / spaceUrl / note 之一");
       }
-      const entry = Object.assign({}, existing || {}, { slug, owner: member, member, via: who });
+      const entry = Object.assign({}, existing || {}, { slug, owner: member, member, via: viaOf(auth) });
       for (const key of Object.keys(opt)) {
         if (opt[key]) entry[key] = opt[key]; else delete entry[key];
       }
@@ -344,7 +441,7 @@ export default {
         slug: "pspace/" + slug, updatedBy: member,
         prevUpdatedBy: existing ? (existing.owner || "") : "",
         prevVersion: existing ? (existing.spaceUrl || "") : "",
-        version: entry.spaceUrl || "", via: who, at: entry.updatedAt,
+        version: entry.spaceUrl || "", via: viaOf(auth), at: entry.updatedAt,
       });
       return json({ ok: true, slug, entry });
     }
@@ -372,12 +469,13 @@ export default {
       const slug = String(body.slug || "").trim().toLowerCase();
       const member = String(body.member || "").trim();
       const avatarUrl = String(body.avatarUrl || "").trim();
+      const idErr2 = memberIdentityErr(auth, member); if (idErr2) return idErr2;
       const owner = SPACE_MEMBERS[slug] || "";
       if (!owner) {
         return err(400, "unknown_slug",
           `slug「${slug || "（空）"}」不是成员 slug（${Object.keys(SPACE_MEMBERS).join("/")}），头像只能登记在自己成员行`);
       }
-      if (who === "token" && member !== owner) {
+      if (who !== "pin" && member !== owner) {
         return err(403, "owner_mismatch",
           `slug「${slug}」对应成员是「${owner}」，令牌登记的 member 必须填「${owner}」，不能改别人头像`,
           { owner });
@@ -389,7 +487,7 @@ export default {
       }
       const existing = await readRow(env, "spaces", slug);
       const entry = Object.assign({}, existing || {},
-        { slug, member: owner, avatarUrl, via: who });
+        { slug, member: owner, avatarUrl, via: viaOf(auth) });
       delete entry.extra;
       entry.updatedAt = new Date().toISOString();
       await writeRow(env, "spaces", slug, entry);
@@ -397,7 +495,7 @@ export default {
         slug: "avatar/" + slug, updatedBy: owner,
         prevUpdatedBy: existing ? (existing.member || "") : "",
         prevVersion: existing ? (existing.avatarUrl || "") : "",
-        version: avatarUrl, via: who, at: entry.updatedAt,
+        version: avatarUrl, via: viaOf(auth), at: entry.updatedAt,
       });
       return json({ ok: true, slug, entry });
     }
@@ -413,16 +511,17 @@ export default {
         return err(400, "bad_slug", "slug 需小写字母/数字/连字符（2-40 字，如 nihaixia）");
       }
       if (!member || member.length > 20) return err(400, "bad_member", "member 需填成员名（1-20 字）");
+      const idErr3 = memberIdentityErr(auth, member); if (idErr3) return idErr3;
       const memberOwner = SPACE_MEMBERS[slug] || "";
       const isExtra = !memberOwner;
       // 额外 slug 也只能由已知成员认领/登记，防乱填名字占位；PIN 不受限
-      if (who === "token" && !Object.values(SPACE_MEMBERS).includes(member)) {
+      if (who !== "pin" && !Object.values(SPACE_MEMBERS).includes(member)) {
         return err(400, "unknown_member",
           `member「${member}」不在成员名单（${Object.values(SPACE_MEMBERS).join("/")}），额外空间请填认领的成员名`);
       }
       // 防误改：成员 slug 令牌只能登记自己那行；PIN（老公）不受限。
       // 额外 slug 的认领人校验在读到 existing 后做（首次认领不限已知成员）。
-      if (who === "token" && memberOwner && member !== memberOwner) {
+      if (who !== "pin" && memberOwner && member !== memberOwner) {
         return err(403, "owner_mismatch",
           `slug「${slug}」对应成员是「${memberOwner}」，令牌登记的 member 必须填「${memberOwner}」，不能改别人空间`,
           { owner: memberOwner });
@@ -450,14 +549,14 @@ export default {
 
       const existing = await readRow(env, "spaces", slug);
       // 额外 slug 已被认领：令牌只能认领人本人改，不能顶掉别人认领的行
-      if (who === "token" && isExtra && existing && existing.member
+      if (who !== "pin" && isExtra && existing && existing.member
           && existing.member !== member) {
         return err(403, "owner_mismatch",
           `额外空间「${slug}」已由「${existing.member}」认领，令牌登记的 member 必须填「${existing.member}」，不能改别人认领的空间`,
           { owner: existing.member });
       }
       const entry = Object.assign({}, existing || {},
-        { slug, member: owner, via: who });
+        { slug, member: owner, via: viaOf(auth) });
       if (isExtra) entry.extra = true; else delete entry.extra;
       for (const key of Object.keys(opt)) {
         if (opt[key]) entry[key] = opt[key]; else delete entry[key];
@@ -470,7 +569,7 @@ export default {
         prevUpdatedBy: existing ? (existing.member || "") : "",
         prevVersion: existing ? (existing.spaceUrl || "") : "",
         version: entry.spaceUrl || "",
-        via: who,
+        via: viaOf(auth),
         at: entry.updatedAt,
       });
 
@@ -479,16 +578,26 @@ export default {
     if (url.pathname === "/api/claim-pin" && req.method === "POST") {
       const existing = await env.HQ_KV.get("admin_pin_hash");
       if (existing) return err(409, "pin_exists", "PIN 已设定");
+      // 防抢注（v1.7.5）：首次设定须带有效令牌，不能谁先到谁占
+      const auth = await authed(req, env);
+      if (!auth.who || auth.who === "pin") {
+        return err(401, "claim_needs_token",
+          "首次设定 PIN 需带有效令牌（x-hq-token，一人一令牌或过渡期旧共用令牌）防抢注；请在 App 设置页填姐妹令牌后重试，或找桐曦协助");
+      }
       let body; try { body = await req.json(); } catch { return err(400, "bad_json", "bad json"); }
       const pin = String(body.pin || "");
       if (pin.length < 4 || pin.length > 32) return err(400, "bad_pin", "PIN 需 4-32 位");
-      await env.HQ_KV.put("admin_pin_hash", await sha256Hex(pin));
+      await env.HQ_KV.put("admin_pin_hash", await hashPin(pin));
       await env.HQ_KV.delete("pin_fail");
       return json({ ok: true });
     }
     if (url.pathname === "/api/reset-pin" && req.method === "POST") {
-      const token = req.headers.get("x-hq-token") || "";
-      if (!env.HQ_TOKEN || token !== env.HQ_TOKEN) return err(401, "unauthorized", "unauthorized");
+      // 降权（v1.7.5）：旧共用令牌不能重置 PIN，只许晴晴/桐曦的一人一令牌
+      const auth = await authed(req, env);
+      if (auth.who !== "member" || !["晴晴", "桐曦"].includes(auth.member)) {
+        return err(403, "reset_forbidden",
+          "重置 PIN 需晴晴或桐曦的一人一令牌（旧共用令牌已降权、不能重置）");
+      }
       await env.HQ_KV.delete("admin_pin_hash");
       await env.HQ_KV.delete("pin_fail");
       return json({ ok: true });
@@ -503,6 +612,7 @@ export default {
       const updatedBy = String(body.updatedBy || "").trim();
       if (!SLUGS.has(slug)) return err(400, "unknown_slug", `unknown slug：${slug || "（空）"}`);
       if (!updatedBy || updatedBy.length > 20) return err(400, "bad_updated_by", "updatedBy 需 1-20 字");
+      const idErr4 = memberIdentityErr(auth, updatedBy); if (idErr4) return idErr4;
 
       // 可选字段：不传 = 保持原值；传空字符串 = 清除该字段
       const opt = {};
@@ -545,7 +655,7 @@ export default {
 
       // 防误改：令牌写入只能改自己认领的行（override 已有认领人，或 team.json 已认领）；
       // 首次认领（无认领人/待补）不受限；PIN（老公）不受限，可改任何行。
-      if (who === "token") {
+      if (who !== "pin") {
         const owner = (existing && existing.updatedBy && existing.updatedBy !== "待补")
           ? existing.updatedBy
           : (BASE_OWNERS[slug] || "");
@@ -556,7 +666,7 @@ export default {
         }
       }
 
-      const entry = Object.assign({}, existing || {}, { updatedBy, via: who });
+      const entry = Object.assign({}, existing || {}, { updatedBy, via: viaOf(auth) });
       for (const key of Object.keys(opt)) {
         if (opt[key]) entry[key] = opt[key]; else delete entry[key];
       }
@@ -568,7 +678,7 @@ export default {
         prevUpdatedBy: existing ? (existing.updatedBy || "") : "",
         prevVersion: existing ? (existing.version || "") : "",
         version: entry.version || "",
-        via: who,
+        via: viaOf(auth),
         at: entry.updatedAt,
       });
 

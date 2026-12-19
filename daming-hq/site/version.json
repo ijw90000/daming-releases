@@ -1,6 +1,6 @@
 {
- "versionCode": 14,
- "versionName": "1.7.4",
- "downloadUrl": "https://dm.vi.gs/DamingHQ-1.7.4.apk",
- "notes": "大明总部 v1.7.4：修沐葵审计一般项——team.json schema 校验（失败保留旧数据+中文提示）、产品/空间链接域名白名单（*.vi.gs/muse.ai，外域弹窗明示确认、非 http(s) 拦截）、额度按重置时间戳排序空值沉底、版本显示数字版加 v/日期文字原样。可覆盖升级 v1.7.3（同签名）"
+ "versionCode": 15,
+ "versionName": "1.7.5",
+ "downloadUrl": "https://dm.vi.gs/DamingHQ-1.7.5.apk",
+ "notes": "大明总部 v1.7.5 安全修复：令牌/PIN 改 Android Keystore AES-GCM 加密存储（旧明文自动迁移）；编辑 PIN 服务端改 PBKDF2 加盐强哈希（已设 PIN 不变、登录自动迁移）；首次设定 PIN 须带有效令牌防抢注；姐妹改一人一令牌只能改自己行（私有仓 ai-team/hq-tokens/ 各取自己令牌），旧共用令牌过渡至 2027-01-19 且降权（不能重置 PIN）。可覆盖升级 v1.7.4（同签名）"
 }
