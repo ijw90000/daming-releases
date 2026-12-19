@@ -38,6 +38,14 @@
 // v1.5.0（2026-12-18）新增：note/releaseUrl/checkedAt/status 字段、version 格式校验、
 // 变更 history、防误改（令牌只能改自己认领的行，PIN 不受限）、
 // PIN 连错 5 次锁定 10 分钟、expectedUpdatedAt 乐观锁冲突返回 409。
+//
+// 2026-12-19 沐葵 KV 用量警报建议并入：readMap/readHistory 每次请求都做 KV list
+// （免费档 list 1000 次/天，2026-12-19 上午已用 811 次）。改 60 秒进程内缓存：
+// GET 读路径（/api/products、/api/history、/api/spaces、/api/avatars、
+// /api/product-spaces、team.json 头像合并）60 秒内复用，不再逐请求 list；
+// 本进程内任何写入（writeRow/appendHistory）立即失效对应缓存，写后回读不吃旧值；
+// 跨进程最迟 60 秒刷新，登记回读要立刻确认可加 ?fresh=1 强制绕缓存。
+// 写路径的 readRow（认领人校验）不走缓存，接口形状不变，App 无需升级。
 const SLUGS = new Set(["zhicang","ai-team-chat","zhicang-sales","xiaozhangben","mixia",
   "ai-companion","lingkong","jiakangji","kuaiyi","fuel","search-station","duanju",
   "damingnav","daming-tools","daming-muse","server-workers","ogden","chama",
@@ -152,7 +160,19 @@ async function listKeys(env, prefix) {
   } while (cursor);
   return names;
 }
-async function readMap(env, table) {
+// 60 秒进程内缓存（2026-12-19，见文件头）：只缓存 GET 读路径的整表/history，
+// 写入即失效。克隆返回，防调用方改动污染缓存。
+const READ_CACHE_TTL_MS = 60 * 1000;
+const mapCache = new Map(); // table -> {at, value}
+let historyCache = null;    // {at, value}
+function cacheGet(entry, fresh) {
+  if (fresh || !entry) return null;
+  if (Date.now() - entry.at >= READ_CACHE_TTL_MS) return null;
+  return JSON.parse(JSON.stringify(entry.value));
+}
+async function readMap(env, table, fresh) {
+  const hit = cacheGet(mapCache.get(table), fresh);
+  if (hit) return hit;
   const map = await readJson(env, table, {});
   const prefix = "row:" + table + ":";
   const names = await listKeys(env, prefix);
@@ -161,6 +181,7 @@ async function readMap(env, table) {
     return [name.slice(prefix.length), v];
   }));
   for (const [slug, v] of rows) if (v && typeof v === "object") map[slug] = v;
+  mapCache.set(table, { at: Date.now(), value: JSON.parse(JSON.stringify(map)) });
   return map;
 }
 async function readRow(env, table, slug) {
@@ -171,8 +192,11 @@ async function readRow(env, table, slug) {
 }
 async function writeRow(env, table, slug, entry) {
   await env.HQ_KV.put("row:" + table + ":" + slug, JSON.stringify(entry));
+  mapCache.delete(table); // 写后本进程回读立刻见新值
 }
-async function readHistory(env) {
+async function readHistory(env, fresh) {
+  const hit = cacheGet(historyCache, fresh);
+  if (hit) return hit;
   const legacy = await readJson(env, "history", []);
   const names = await listKeys(env, "hist:");
   const entries = await Promise.all(names.map((n) => readJson(env, n, null)));
@@ -184,11 +208,14 @@ async function readHistory(env) {
     seen.add(k); all.push(e);
   }
   all.sort((a, b) => String(b.at || "").localeCompare(String(a.at || "")));
-  return all.slice(0, HISTORY_MAX);
+  const value = all.slice(0, HISTORY_MAX);
+  historyCache = { at: Date.now(), value: JSON.parse(JSON.stringify(value)) };
+  return value;
 }
 async function appendHistory(env, entry) {
   const rand = Math.random().toString(36).slice(2, 10);
   await env.HQ_KV.put("hist:" + entry.at + ":" + rand, JSON.stringify(entry));
+  historyCache = null; // 写后本进程回读立刻见新值
 }
 
 // team.json 动态生成（2026-12-18 修数据对不上）：基底取 Pages 源站 team.json
@@ -199,7 +226,7 @@ function pngNow() {
   const d = new Date(Date.now() + 10 * 3600 * 1000);
   return d.toISOString().replace(/\.\d+Z$/, "+10:00");
 }
-async function dynamicTeam(env) {
+async function dynamicTeam(env, fresh) {
   const baseResp = await fetch("https://daming-hq.pages.dev/team.json",
     { headers: { "Cache-Control": "no-cache" } });
   if (!baseResp.ok) throw new Error("base team.json HTTP " + baseResp.status);
@@ -228,7 +255,7 @@ async function dynamicTeam(env) {
   } catch { /* 拉不到走基底并明说 */ }
   // 头像实时合并：姐妹接口登记的 avatarUrl 写进成员行 avatar（v1.7.3）
   try {
-    const spaces = await readMap(env, "spaces");
+    const spaces = await readMap(env, "spaces", fresh);
     const slugByName = {};
     for (const [slug, name] of Object.entries(SPACE_MEMBERS)) slugByName[name] = slug;
     for (const m of (team.members || [])) {
@@ -248,25 +275,26 @@ async function dynamicTeam(env) {
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
+    const fresh = url.searchParams.get("fresh") === "1"; // ?fresh=1 绕 60 秒读缓存，登记回读用
     if ((url.pathname === "/team.json" || url.pathname === "/api/team")
         && req.method === "GET") {
       try {
-        return json(await dynamicTeam(env));
+        return json(await dynamicTeam(env, fresh));
       } catch (e) {
         return err(502, "team_gen_failed", "team.json 动态生成失败：" + e.message);
       }
     }
     if (url.pathname === "/api/products" && req.method === "GET") {
-      const overrides = await readMap(env, "overrides");
-      const history = await readHistory(env);
+      const overrides = await readMap(env, "overrides", fresh);
+      const history = await readHistory(env, fresh);
       return json({ ok: true, overrides, history });
     }
     if (url.pathname === "/api/history" && req.method === "GET") {
-      const history = await readHistory(env);
+      const history = await readHistory(env, fresh);
       return json({ ok: true, history });
     }
     if (url.pathname === "/api/product-spaces" && req.method === "GET") {
-      const productSpaces = await readMap(env, "product_spaces");
+      const productSpaces = await readMap(env, "product_spaces", fresh);
       return json({ ok: true, productSpaces });
     }
     if (url.pathname === "/api/product-space" && req.method === "POST") {
@@ -321,7 +349,7 @@ export default {
       return json({ ok: true, slug, entry });
     }
     if (url.pathname === "/api/spaces" && req.method === "GET") {
-      const spaces = await readMap(env, "spaces");
+      const spaces = await readMap(env, "spaces", fresh);
       const extraSpaces = {};
       for (const [k, v] of Object.entries(spaces)) {
         if (v && (v.extra || !SPACE_MEMBERS[k])) extraSpaces[k] = v;
@@ -329,7 +357,7 @@ export default {
       return json({ ok: true, spaces, extraSpaces });
     }
     if (url.pathname === "/api/avatars" && req.method === "GET") {
-      const spaces = await readMap(env, "spaces");
+      const spaces = await readMap(env, "spaces", fresh);
       const avatars = {};
       for (const [slug, v] of Object.entries(spaces)) {
         if (v && v.avatarUrl) avatars[slug] = v.avatarUrl;
